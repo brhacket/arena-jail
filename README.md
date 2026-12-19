@@ -1,1 +1,275 @@
 # arena-jail
+
+A Linux CLI that gives an AI agent authenticated, session-scoped shell access to
+one local project through a public HTTPS tunnel. Written in Go; MIT licensed.
+The project is mounted at `/workspace` inside **Bubblewrap**. An HTTP API works
+with `curl` or Python even when an agent cannot use raw SSH. An independent,
+embedded SSH server supports non-PTY `exec` and `shell` sessions.
+
+> **Security boundary:** install Bubblewrap. A shell cannot be confined by `cd`
+> or path filtering. Without `bwrap`, arena-jail refuses to start unless you
+> explicitly pass `--unsafe-no-sandbox`; that mode has **full host access**.
+> This is not a VM, a resource quota system, or a defense against kernel exploits.
+
+## Install — one command
+
+On Fedora, Ubuntu/Debian, or Arch Linux (x86_64 or ARM64):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/brhacket/arena-jail/main/scripts/install.sh | sh
+```
+
+Then run this inside your project folder:
+
+```sh
+arena-jail --dir .
+```
+
+The installer downloads **only published binaries**, not the GitHub repository.
+No Git, Go compiler, or build tools are required. It:
+
+1. Downloads the latest arena-jail release and verifies its SHA-256 checksum.
+2. Installs missing Bubblewrap/system prerequisites through `dnf`, `apt-get`,
+   or `pacman` (asks for sudo when needed).
+3. Downloads the official cloudflared binary if missing, and verifies its
+   SHA-256 digest against GitHub release metadata.
+4. Installs executables in `/usr/local/bin`, ready to run.
+
+**Availability:** this command requires a published GitHub release and the
+installer script on `main`. Adding the code alone does not publish a release.
+The release workflow builds Linux AMD64/ARM64 binaries and `SHA256SUMS` when a
+maintainer pushes a version tag such as `v0.1.0`.
+
+Run the command in an interactive terminal so sudo can ask for permission.
+The script never changes SELinux/AppArmor policy or enables unsafe mode. Your
+Linux installation must permit Bubblewrap user namespaces. Fedora is supported
+via `dnf`; immutable Fedora variants may require manual dependency setup.
+Running arena-jail itself does not require root.
+
+Piping a script to a shell trusts the publisher. To inspect it first:
+
+```sh
+curl -fsSLo /tmp/arena-jail-install.sh \
+  https://raw.githubusercontent.com/brhacket/arena-jail/main/scripts/install.sh
+less /tmp/arena-jail-install.sh
+sh /tmp/arena-jail-install.sh
+```
+
+Optional settings (applied to `sh`, not the `curl` process):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/brhacket/arena-jail/main/scripts/install.sh \
+  | ARENA_VERSION=v0.1.0 INSTALL_DIR="$HOME/.local/bin" sh
+```
+
+A user-owned install directory avoids sudo for binary installation, but missing
+system packages still require sudo. Add custom installation directories to PATH.
+Checksums detect corruption; since they come from the same release publisher,
+they are not an independent signature or protection against publisher compromise.
+Existing cloudflared installations are reused, not updated.
+
+### Build from source (developers only)
+
+Requires Linux, Go **1.24+**, Git and Make. Install Bubblewrap with
+`sudo dnf install bubblewrap`, `sudo apt install bubblewrap`, or
+`sudo pacman -S bubblewrap`. Install cloudflared separately for public HTTPS.
+
+```sh
+git clone https://github.com/brhacket/arena-jail.git
+cd arena-jail
+make install                 # defaults to ~/.local/bin
+export PATH="$HOME/.local/bin:$PATH"
+arena-jail --dir /path/to/project
+```
+
+## Usage
+
+```sh
+arena-jail --dir ./my-project --port 2222 --tunnel cloudflared
+arena-jail --dir . --tunnel none --ssh-port 0 --no-clipboard
+arena-jail --dir . --allow-network     # opt in to host networking
+```
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--dir` | `.` | Existing project directory, resolved to an absolute real path |
+| `--port` | `2222` | HTTP port; `0` chooses a free port |
+| `--ssh-port` | `2223` | Separate SSH port; `0` disables SSH |
+| `--listen` | `127.0.0.1` | Bind address for both servers |
+| `--tunnel` | `cloudflared` | `cloudflared`, `bore`, or `none` |
+| `--allow-network` | false | Share host networking with sandbox commands |
+| `--unsafe-no-sandbox` | false | If bwrap is missing, permit unconfined execution |
+| `--allow-insecure-tunnel` | false | Permit plaintext Bore transport |
+| `--no-clipboard` | false | Do not copy credentials/prompt to clipboard |
+
+Every startup generates a random username, 256-bit SSH password, independent
+256-bit bearer token, and in-memory Ed25519 host key. Credentials are reusable
+**within this session only**, not persisted or valid after shutdown. The UI
+prints the live tunnel URL, credentials, host-key fingerprint and a ready-to-paste
+agent prompt. It tries `wl-copy`, `xclip`, then `xsel` if installed. Clipboard
+contents include a secret; clear them after use and avoid clipboard managers.
+Ctrl+C or SIGTERM cancels commands, closes listeners and SSH connections, and
+kills the tunnel subprocess. No temporary keys or credential files are created.
+
+### HTTP API
+
+Cloudflared publishes the HTTP server at `https://*.trycloudflare.com` over port
+443. It **does not tunnel the separate SSH port**. No WebSocket client is needed:
+the authenticated synchronous HTTP endpoint is the browser-agent fallback.
+
+```sh
+export ARENA_URL='https://your-tunnel.trycloudflare.com'
+# Use the session's printed token; do not put it in source control.
+read -rs ARENA_TOKEN; echo
+curl --fail-with-body -sS "$ARENA_URL/exec" \
+  -H "Authorization: Bearer $ARENA_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"cmd":"pwd && ls -la","timeout":30}'
+```
+
+```json
+{"stdout":"/workspace\n...","stderr":"","exit_code":0}
+```
+
+Python (using `requests`):
+
+```python
+import os
+import requests
+response = requests.post(
+    os.environ["ARENA_URL"] + "/exec",
+    headers={"Authorization": "Bearer " + os.environ["ARENA_TOKEN"]},
+    json={"cmd": "git status --short", "timeout": 30},
+    timeout=40,
+)
+response.raise_for_status()
+result = response.json()
+print(result["stdout"], end="")
+print(result["stderr"], end="")
+assert result["exit_code"] == 0, result
+```
+
+`cmd` is passed to `/bin/sh -c` intentionally: the authenticated caller has shell
+execution authority. Each request starts a fresh shell in `/workspace`; changes
+to files persist, but `cd` and environment assignments do not persist between
+requests. `timeout` is an integer in seconds, defaults to 30 (including `0`), and
+has a maximum of 300. The timeout includes waiting for an execution slot. Four
+commands may execute concurrently across both transports. HTTP stdout and stderr
+are each capped at 1 MiB; excess data is drained/discarded and `truncated: true`
+is added. Use files and pagination for larger results. The JSON body is limited
+to 64 KiB; unknown fields, trailing JSON and invalid timeouts are rejected.
+
+HTTP 401 means bad/missing credentials, 405 wrong method, 400 invalid input.
+Execution failures are HTTP 200 with nonzero `exit_code`; always inspect it.
+Exit 124 indicates cancellation/timeout and 126 a launch/policy failure. Programs
+can also return those codes themselves. Disconnecting the HTTP client cancels its
+command. There is no CORS permission or cookie-based authentication.
+
+### SSH
+
+```sh
+ssh -T -p 2223 arena-PRINTED_USERNAME@127.0.0.1 'pwd && ls -la'
+# A non-PTY shell is also supported (requires Bubblewrap):
+ssh -T -p 2223 arena-PRINTED_USERNAME@127.0.0.1
+```
+
+Enter the printed password. Compare the presented host key against the printed
+SHA256 fingerprint. Keys change every startup; use a session-specific
+`UserKnownHostsFile` rather than disabling host verification. PTYs, SFTP/SCP,
+environment injection, agent forwarding, X11 forwarding and TCP forwarding are
+not supported. Sessions have a 300-second maximum lifetime; disconnection and
+server shutdown cancel their commands. Raw SSH is only reachable on the bind
+address; use an independently secured TCP transport if remote SSH is needed.
+
+### Bore (explicitly insecure alternative)
+
+Install [bore](https://github.com/ekzhang/bore), then:
+
+```sh
+arena-jail --dir . --tunnel bore --allow-insecure-tunnel
+```
+
+Bore is a raw TCP forwarder, **not an HTTPS service**. The generated URL uses
+`http://bore.pub:PORT` and exposes the HTTP API, not SSH. Bearer credentials,
+commands and results travel unencrypted; public endpoints may be blocked by
+agent networks. Use Cloudflare for the requested public HTTPS/443 workflow.
+
+## Security model and limitations
+
+* Bubblewrap gets new user, PID, mount, IPC, UTS, network and cgroup namespaces
+  (`--unshare-all`), drops capabilities, starts a new session, and dies with its
+  parent. Commands and descendants are killed on timeout/session completion.
+* Only the selected directory is mounted persistently writable, at `/workspace`.
+  `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64` (when present) and essential TLS/DNS
+  configuration are mounted read-only. System executables/libraries are visible
+  **by design**; this is project-write confinement, not invisibility of all host
+  system files. `/etc/alternatives` is included for distro executable symlinks.
+* `/tmp` and `/home` are fresh ephemeral mounts, `/proc` is the new PID namespace,
+  and `/dev` is a minimal device filesystem. The host home, runtime directory,
+  SSH keys, Docker socket and host environment are not mounted. Network access
+  is **off by default**. `--allow-network` gives access to host localhost/LAN/
+  internet: do not enable it around sensitive services. No host proxy variables,
+  API keys or session credentials are passed to commands.
+* The project is fully writable, including `.git`, secrets and executable hooks
+  present there. Choose a dedicated, backed-up directory. Do not mount your home
+  or a directory containing secrets, hardlinks to outside files, nested host
+  mounts, Unix sockets or other privileged IPC endpoints. Such objects can
+  broaden the boundary. Workspace symlinks resolve within the isolated root,
+  but hardlinks reference the same underlying host inode.
+* There are no CPU/memory/disk quotas or seccomp syscall policy. Fork bombs,
+  memory exhaustion, disk filling, kernel vulnerabilities and denial of service
+  are outside this tool's guarantees. Use a VM and cgroup quotas for hostile
+  workloads. Keep Linux, Bubblewrap, Go and dependencies updated. Do not run as
+  root. This code is not independently security audited.
+* Missing Bubblewrap fails closed by default. The explicit unsafe fallback sets
+  the working directory and rejects obvious `..`, absolute paths and `~` tokens.
+  These checks are **accident prevention only**: shell expansion, interpreters,
+  symlinks and many other mechanisms bypass them. It disables interactive shell
+  sessions but still grants arbitrary host execution via `exec`. Never expose
+  unsafe mode to an untrusted agent. If installed Bubblewrap fails preflight,
+  startup fails even with `--unsafe-no-sandbox` (no silent downgrade).
+* Cloudflare terminates TLS and can observe traffic. Treat the URL/token as a
+  capability; tunnel-provider trust is required. Local HTTP and SSH listeners
+  default to loopback; binding HTTP to a public interface does not add TLS.
+  Quick tunnels have no availability guarantee; tunnel exit closes the session.
+  Traffic/connection-level DoS protection is not provided by this tool.
+* Terminal output, clipboard history, screenshots, shell history and an agent's
+  conversation can expose credentials. Do not share the generated prompt beyond
+  the intended agent. SIGKILL cannot run Go cleanup, though Linux parent-death
+  handling kills Bubblewrap and managed subprocesses are normally cleaned up on
+  SIGINT/SIGTERM. No claim is made about cleanup after host crashes or SIGKILL.
+
+## Troubleshooting
+
+* **Bubblewrap preflight fails:** check that your kernel and distro policy allow
+  unprivileged user namespaces; Ubuntu/AppArmor or a containing container may
+  restrict them. Ask your administrator for a supported Bubblewrap profile;
+  do not disable system security policy merely to suppress the error.
+* **Tunnel timeout:** install `cloudflared`, verify outbound access to Cloudflare,
+  and try `--tunnel none` to test local HTTP first. Tunnel discovery waits 45s.
+* **Command cannot reach internet:** expected by default; opt in with
+  `--allow-network` only after considering the host-network implications.
+* **A binary needs extra config:** the sandbox deliberately has a minimal `/etc`.
+  Put non-secret project-specific configuration under the project. Do not bind
+  the host's entire `/etc` or home into the jail as a workaround.
+
+## Development
+
+```sh
+make test                    # go test -race ./...
+make vet
+make build
+make install PREFIX="$HOME/.local"
+make clean
+# Require actual bwrap integration (normal tests skip when unavailable):
+ARENA_REQUIRE_BWRAP=1 go test -v ./internal/sandbox
+```
+
+`cmd/arena-jail` handles flags, lifecycle, terminal UI and clipboard integration.
+`internal/sandbox` owns the execution boundary; `internal/server` implements HTTP
+and SSH; `internal/tunnel` supervises tunnel processes; `internal/prompt` builds
+the agent instructions. Tests cover authentication, request validation, output
+bounds, timeout cancellation, SSH exit status/shutdown, URL parsing, tunnel
+cleanup, and (on capable hosts) actual workspace/symlink isolation. CI includes
+a dedicated Bubblewrap integration job. Contributions and security-focused
+reviews are welcome; do not publish live credentials in issues.
