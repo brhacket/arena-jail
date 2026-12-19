@@ -13,6 +13,7 @@ clean:
 	rm -f coverage.out
 test:
 	$(GO) test -race ./...
+	python3 -m unittest discover -s scripts -p 'test_*.py'
 fmt:
 	$(GO) fmt ./...
 vet:

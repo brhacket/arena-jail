@@ -82,6 +82,136 @@ export PATH="$HOME/.local/bin:$PATH"
 arena-jail --dir /path/to/project
 ```
 
+## Scripted connection experiments (next release)
+
+**These launchers need a binary with `--public-url`; v0.1.0 is too old for the
+Tailscale modes.** Install the next release after these changes are merged and
+published. Cloudflare/local modes also work with v0.1.0.
+
+Download just the launcher (not the repository) and run it from your terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/brhacket/arena-jail/main/scripts/connect.sh \
+  -o "$HOME/arena-connect.sh"
+
+# Current account, Cloudflare (same default as arena-jail):
+sh "$HOME/arena-connect.sh" --mode cloudflared --dir "$PWD"
+
+# Local-only test; no exposure beyond loopback:
+sh "$HOME/arena-connect.sh" --mode local --dir "$PWD"
+
+# Private Tailscale Serve:
+sh "$HOME/arena-connect.sh" --mode tailscale --dir "$PWD"
+
+# Public Tailscale Funnel (explicit opt-in through this mode):
+sh "$HOME/arena-connect.sh" --mode funnel --dir "$PWD"
+```
+
+Run **one mode at a time**, and press Ctrl+C before trying the next. SSH is
+disabled in these launchers; the agent uses the authenticated HTTP API. Bore
+remains available through the CLI's explicit insecure flags, not this launcher.
+
+### Optional Tailscale setup
+
+Already installed and logged in? Skip installation. Otherwise this explicit
+option downloads and runs the **official Tailscale install script with sudo**,
+enables `tailscaled`, and starts login if needed:
+
+```sh
+sh "$HOME/arena-connect.sh" --install-tailscale --mode tailscale --dir "$PWD"
+```
+
+This trusts Tailscale's installer and needs outbound access to their package
+servers. It does not add devices to an agent's tailnet automatically. Serve must
+be permitted by the local daemon, HTTPS certificate settings and tailnet policy;
+Funnel also needs the applicable Funnel policy. Follow any Tailscale approval
+links. If daemon permissions deny Serve/Funnel, an administrator can explicitly
+choose an operator (this grants **Tailscale management authority**, not just API
+access):
+
+```sh
+sudo tailscale set --operator="$(id -un)"
+```
+
+The launcher never grants operator rights automatically. It refuses to replace
+**any existing** Serve/Funnel configuration. Use a dedicated node or manage that
+configuration yourself; the script never calls `serve reset` or `funnel reset`.
+Routes use foreground mode (no `--bg`); normal shutdown stops both the proxy and
+the jail. SIGKILL/crashes may need manual inspection of `tailscale serve status`.
+It intentionally leaves your Tailscale installation, login and daemon in place.
+
+**Private Serve is only reachable if the agent runtime already has approved
+private tailnet connectivity and ACL access. Funnel is public HTTPS, but an
+agent's outbound allowlist may still block its `*.ts.net` hostname. Neither mode
+bypasses platform restrictions.** Success on your computer does not establish
+that Arena can connect. If all external destinations are blocked, you need a
+platform-supported connector or a different agent runtime.
+
+### Optional separate Linux user
+
+By default the launcher runs as your **current account**; no user is created.
+You can use an existing unprivileged account:
+
+```sh
+sh "$HOME/arena-connect.sh" --mode cloudflared --dir /srv/my-project \
+  --as-user existing-agent-user
+```
+
+Or explicitly create a password-locked account with its own home:
+
+```sh
+sh "$HOME/arena-connect.sh" --mode cloudflared --dir /srv/my-project \
+  --as-user arena-agent --create-user
+```
+
+The script uses sudo to switch accounts, then runs the **entire jail as that
+account**, never as root. The installed binary must be system-accessible
+(`/usr/local/bin` is the installer default). It never changes project ownership,
+groups, ACLs or permissions. The selected account must already have permission
+to traverse the parent folders and read/write the project, otherwise it stops
+with an explanation. Avoid projects under a private home when sharing accounts;
+use a dedicated project directory and administrator-approved permissions.
+User creation persists after the session and is never silently removed.
+
+For Tailscale with a separate account, install/login first, then run `--as-user`.
+That account needs appropriate daemon/operator rights. Do not grant broad sudo
+rights to the sandbox account. A separate user is defense in depth;
+**Bubblewrap is still mandatory** in this launcher. SELinux/AppArmor policies
+are never disabled. `--install-tailscale` cannot be combined with `--as-user`.
+
+### Check from the actual agent runtime
+
+Download the diagnostic script and run it **where the agent executes commands**:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/brhacket/arena-jail/main/scripts/check-connection.py \
+  -o "$HOME/arena-check-connection.py"
+python3 "$HOME/arena-check-connection.py" https://YOUR-ENDPOINT
+# Optional authenticated test: reads the token privately, not from command args:
+python3 "$HOME/arena-check-connection.py" https://YOUR-ENDPOINT --exec
+```
+
+The first check sends no credentials and expects HTTP 401. `--exec` prompts for
+the token using `getpass` and executes `pwd && ls -la` with a ten-second command
+timeout. It does not save or print the token and refuses redirects rather than
+forwarding credentials. If your agent cannot use an interactive prompt, use
+its supported secret-input mechanism; do not commit tokens into files. A real
+agent with an outbound allowlist must respect that policy, not use other
+services as relays. The diagnostic does not join a tailnet or change policy.
+
+### Bring your own approved HTTPS proxy
+
+`--public-url` only sets the URL in the generated prompt; it does **not** start
+a tunnel, verify reachability, or change local authentication:
+
+```sh
+arena-jail --dir . --tunnel none --public-url https://machine.tail123.ts.net
+```
+
+The server stays on loopback by default. Only HTTPS origins without credentials,
+query strings, fragments or paths are accepted. The prompt explicitly tells an
+agent not to substitute its cloud checkout for your local machine's workspace.
+
 ## Usage
 
 ```sh
@@ -96,6 +226,7 @@ arena-jail --dir . --allow-network     # opt in to host networking
 | `--port` | `2222` | HTTP port; `0` chooses a free port |
 | `--ssh-port` | `2223` | Separate SSH port; `0` disables SSH |
 | `--listen` | `127.0.0.1` | Bind address for both servers |
+| `--public-url` | unset | HTTPS origin for a separately managed tunnel; requires `--tunnel none` |
 | `--tunnel` | `cloudflared` | `cloudflared`, `bore`, or `none` |
 | `--allow-network` | false | Share host networking with sandbox commands |
 | `--unsafe-no-sandbox` | false | If bwrap is missing, permit unconfined execution |
