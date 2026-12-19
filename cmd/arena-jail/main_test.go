@@ -39,3 +39,19 @@ func TestClipboard(t *testing.T) {
 		t.Fatalf("%q %v", b, err)
 	}
 }
+
+func TestPublicURL(t *testing.T) {
+	for _, raw := range []string{"https://machine.example.ts.net", "https://machine.example.ts.net/", "https://example.com:8443"} {
+		if err := validatePublicURL(raw, "none"); err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{"http://example.com", "https://example.com/exec", "https://user:pass@example.com", "https://example.com?token=secret", "https://example.com#x", "https://example.com'$(id)", "https://"} {
+		if err := validatePublicURL(raw, "none"); err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+	if validatePublicURL("https://example.com", "cloudflared") == nil {
+		t.Fatal("conflicting tunnel mode accepted")
+	}
+}

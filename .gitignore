@@ -2,3 +2,5 @@
 /.cache/
 *.test
 coverage.out
+
+__pycache__/

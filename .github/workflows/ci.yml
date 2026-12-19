@@ -15,7 +15,8 @@ jobs:
       - run: test -z "$(gofmt -l cmd internal)"
       - run: go vet ./...
       - run: go test -race ./...
-      - run: python3 scripts/test_install.py
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - run: sh -n scripts/install.sh && sh -n scripts/connect.sh
       - run: make build
   bubblewrap:
     runs-on: ubuntu-latest

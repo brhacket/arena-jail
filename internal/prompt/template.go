@@ -14,6 +14,10 @@ func Generate(url, token, workspace string) string {
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(map[string]any{"cmd": "pwd && ls -la", "timeout": 30})
 	return fmt.Sprintf(`You have permission to run commands in my arena-jail project workspace.
+This endpoint targets my computer, NOT your cloud checkout. Do not substitute
+your local repository. Start by running pwd and ls through this endpoint.
+If your platform blocks the destination, report the connection error; do not
+route traffic through other services to evade its network policy.
 Endpoint: %s/exec
 Authorization: Bearer %s
 Working directory inside the sandbox: %s

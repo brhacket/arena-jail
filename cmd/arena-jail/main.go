@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -44,6 +45,7 @@ func run() error {
 	port := flag.Int("port", 2222, "local HTTP port (0 selects a free port)")
 	sshPort := flag.Int("ssh-port", 2223, "local SSH port (0 disables SSH)")
 	host := flag.String("listen", "127.0.0.1", "local bind address; use 0.0.0.0 only on trusted networks")
+	publicURL := flag.String("public-url", "", "HTTPS origin supplied by an external tunnel; requires --tunnel none")
 	mode := flag.String("tunnel", "cloudflared", "cloudflared, bore (unencrypted), or none")
 	unsafe := flag.Bool("unsafe-no-sandbox", false, "allow NO filesystem/process isolation if bwrap is absent")
 	network := flag.Bool("allow-network", false, "allow sandbox commands to access the host network (including localhost)")
@@ -64,6 +66,9 @@ func run() error {
 	}
 	if *mode == "bore" && !*insecure {
 		return errors.New("bore provides TCP, not HTTPS: use cloudflared, or explicitly accept plaintext with --allow-insecure-tunnel")
+	}
+	if err := validatePublicURL(*publicURL, *mode); err != nil {
+		return err
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -148,6 +153,9 @@ func run() error {
 		clientHost = "127.0.0.1"
 	}
 	url := "http://" + net.JoinHostPort(clientHost, strconv.Itoa(actualPort))
+	if *publicURL != "" {
+		url = strings.TrimRight(*publicURL, "/")
+	}
 	var tunnelDone <-chan struct{}
 	if *mode != "none" {
 		fmt.Fprintf(os.Stderr, "Starting %s tunnel…\n", *mode)
@@ -173,7 +181,7 @@ func run() error {
 		fmt.Printf("  Username:   %s\n  Password:   %s\n  Host key:   %s\n", user, password, fingerprint)
 	}
 	fmt.Printf("  Bearer:     %s\n\n", token)
-	if *mode == "none" {
+	if *mode == "none" && *publicURL == "" {
 		fmt.Println("Local-only URL: remote agents need their own secure HTTPS tunnel.")
 	}
 	if *mode == "bore" {
@@ -220,4 +228,25 @@ func copyClipboard(parent context.Context, text string) string {
 		}
 	}
 	return ""
+}
+
+// Only an HTTPS origin is accepted; credentials and shell syntax must never
+// become part of the generated curl example. This does not configure a tunnel.
+func validatePublicURL(raw, mode string) error {
+	if raw == "" {
+		return nil
+	}
+	if mode != "none" {
+		return errors.New("--public-url requires --tunnel none")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return errors.New("--public-url must be an HTTPS origin without credentials, query, fragment or path")
+	}
+	for _, c := range raw {
+		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.:/[]", c) {
+			return errors.New("invalid character in --public-url")
+		}
+	}
+	return nil
 }
