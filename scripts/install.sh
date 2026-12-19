@@ -114,6 +114,7 @@ if { [ -d "$bindir" ] && [ -w "$bindir" ]; } || { [ ! -e "$bindir" ] && [ -w "$(
     install -m 0755 "$tmp/arena-jail" "$bindir/arena-jail"
     if [ "$with_scripts" = true ]; then
         install -m 0755 "$tmp/arena-connect.sh" "$bindir/arena-connect"
+        install -m 0755 "$tmp/arena-connect.sh" "$bindir/jail-arena"
         install -m 0755 "$tmp/arena-check-connection.py" "$bindir/arena-check-connection"
     fi
     if [ "$cloud_install" = true ]; then install -m 0755 "$tmp/cloudflared" "$bindir/cloudflared"; fi
@@ -122,6 +123,7 @@ else
     as_root install -m 0755 "$tmp/arena-jail" "$bindir/arena-jail"
     if [ "$with_scripts" = true ]; then
         as_root install -m 0755 "$tmp/arena-connect.sh" "$bindir/arena-connect"
+        as_root install -m 0755 "$tmp/arena-connect.sh" "$bindir/jail-arena"
         as_root install -m 0755 "$tmp/arena-check-connection.py" "$bindir/arena-check-connection"
     fi
     if [ "$cloud_install" = true ]; then as_root install -m 0755 "$tmp/cloudflared" "$bindir/cloudflared"; fi
@@ -129,9 +131,9 @@ fi
 printf '\nInstalled arena-jail %s. No repository checkout or Go compiler needed.\n' "$version"
 case ":$PATH:" in *":$bindir:"*) ;; *) printf 'Add this directory to PATH: %s\n' "$bindir" ;; esac
 if [ "$with_scripts" = true ]; then
-    printf '\nTailscale Funnel: arena-connect --mode funnel --dir .\n'
-    printf 'Connection check: arena-check-connection https://YOUR-ENDPOINT\n'
+    printf '\nReady. From your project folder, run:\n\n  jail-arena\n\n'
+    printf 'Starts the sandbox and HTTPS forwarding together; Ctrl+C stops the session.\n'
+else
+    printf '\nRun in your project folder:\n  arena-jail --dir .\n\n'
 fi
-printf '\nRun in your project folder:\n  arena-jail --dir .\n\n'
-printf 'If Bubblewrap reports a namespace/policy error, stop and check your distro policy.\n'
 printf 'The installer does not disable SELinux/AppArmor or enable unsafe fallback mode.\n'

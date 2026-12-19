@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.3.0
+
+- Add `jail-arena`: one foreground command from the project folder starts the
+  sandbox and HTTPS forwarding, generates the external-URL prompt, and stops
+  the session on Ctrl+C. No separate Funnel command required.
+- Automatically prefer a running, logged-in Tailscale connection; otherwise use
+  Cloudflare. Explicit modes remain available.
+- On Tailscale daemon permission denial, request sudo for forwarding only. Never
+  run the jail as root or change permanent operator privileges.
+- Tolerate an orphaned AllowFunnel flag for this node on port 443; continue to
+  refuse actual pre-existing handlers, unknown configuration and other nodes.
+- Install the launcher through both the binary installer and `make install`.
+- Add regression tests for automatic selection/fallback, stale flags, sudo retry
+  and process cleanup. Security policy and user creation remain opt-in.
+
 ## v0.2.0
 
 - Add private Tailscale Serve and public Tailscale Funnel launch modes, alongside

@@ -19,11 +19,22 @@ On Fedora, Ubuntu/Debian, or Arch Linux (x86_64 or ARM64):
 curl -fsSL https://raw.githubusercontent.com/brhacket/arena-jail/main/scripts/install.sh | sh
 ```
 
-Then run this inside your project folder:
+Then run **one command** inside your project folder:
 
 ```sh
-arena-jail --dir .
+jail-arena
 ```
+
+It uses the current folder and account, starts Bubblewrap plus HTTPS forwarding,
+prints/copies the ready-to-paste agent prompt, and stops both on **Ctrl+C**.
+No second terminal, manual URL replacement, or separate Funnel command is needed.
+If you already have a logged-in Tailscale connection it uses public Funnel;
+otherwise it uses Cloudflare. Tailscale can ask for sudo **only for forwarding**;
+the jail always stays unprivileged. A first-time Tailscale policy/HTTPS approval
+may still require your action. It never bypasses platform network restrictions.
+
+Stop any old manually started jail/Funnel session before using this launcher.
+Extra flags, connection checks and separate accounts below are **optional**.
 
 The installer downloads **only published binaries**, not the GitHub repository.
 No Git, Go compiler, or build tools are required. It:
@@ -33,8 +44,8 @@ No Git, Go compiler, or build tools are required. It:
    or `pacman` (asks for sudo when needed).
 3. Downloads the official cloudflared binary if missing, and verifies its
    SHA-256 digest against GitHub release metadata.
-4. Installs `arena-jail`, `arena-connect`, and `arena-check-connection` in
-   `/usr/local/bin`, ready to run (helper commands require v0.2.0+).
+4. Installs `jail-arena`, `arena-jail`, `arena-connect`, and `arena-check-connection` in
+   `/usr/local/bin`, ready to run (`jail-arena` automatic mode requires v0.3.0+).
 
 **Availability:** this command requires a published GitHub release and the
 installer script on `main`. Adding the code alone does not publish a release.
@@ -85,14 +96,22 @@ arena-jail --dir /path/to/project
 
 ## Tailscale and scripted connections (v0.2.0+)
 
-Re-run the one-command installer to update from v0.1.0. It now installs three
-commands: `arena-jail`, `arena-connect`, and `arena-check-connection`. All downloaded
-binaries and helper scripts are checked against the release's `SHA256SUMS`.
-No source checkout or Go compiler is needed.
+Re-run the installer to update. The recommended command is simply:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/brhacket/arena-jail/main/scripts/install.sh | sh
-arena-connect --mode funnel --dir .
+jail-arena
+```
+
+`arena-jail` remains the low-level CLI, and `arena-connect` is a compatibility
+name for the same launcher. Automatic mode (v0.3.0+) prefers a running, logged-in
+Tailscale connection; otherwise it selects Cloudflare. Explicit selection is
+optional:
+
+```sh
+jail-arena --mode funnel
+jail-arena --mode cloudflared
+jail-arena --dir /path/to/project
+jail-arena --as-user existing-agent-user
 ```
 
 Use `--mode tailscale` for private Serve, `--mode cloudflared` for Cloudflare,
@@ -137,7 +156,9 @@ This trusts Tailscale's installer and needs outbound access to their package
 servers. It does not add devices to an agent's tailnet automatically. Serve must
 be permitted by the local daemon, HTTPS certificate settings and tailnet policy;
 Funnel also needs the applicable Funnel policy. Follow any Tailscale approval
-links. If daemon permissions deny Serve/Funnel, an administrator can explicitly
+links. On daemon permission denial, the launcher asks for sudo and retries only the
+forwarding command; it never runs the jail as root or silently switches transport.
+If you prefer not to use sudo per session, an administrator can explicitly
 choose an operator (this grants **Tailscale management authority**, not just API
 access):
 
@@ -145,9 +166,10 @@ access):
 sudo tailscale set --operator="$(id -un)"
 ```
 
-The launcher never grants operator rights automatically. It refuses to replace
-**any existing** Serve/Funnel configuration. Use a dedicated node or manage that
-configuration yourself; the script never calls `serve reset` or `funnel reset`.
+The launcher never grants operator rights automatically. It refuses existing
+Serve/Funnel **handlers**, but tolerates an orphaned AllowFunnel boolean for
+this machine on port 443. It does not reset that pre-existing flag. Other
+configuration is left untouched; use a dedicated node or manage it yourself; the script never calls `serve reset` or `funnel reset`.
 Routes use foreground mode (no `--bg`); normal shutdown stops both the proxy and
 the jail. SIGKILL/crashes may need manual inspection of `tailscale serve status`.
 It intentionally leaves your Tailscale installation, login and daemon in place.
@@ -161,9 +183,10 @@ platform-supported connector or a different agent runtime.
 
 ### Existing Funnel configuration or permission errors (manual setup)
 
-The launcher deliberately refuses existing Serve/Funnel configuration—even an
-orphaned `funnel=on` entry with no handler. That is not a sandbox failure. Inspect
-it before changing anything:
+The one-command launcher should handle normal setup, stale Funnel flags and
+sudo prompting automatically. This manual flow is for troubleshooting only.
+If unrelated Serve/Funnel handlers exist, the launcher refuses to overwrite them.
+Inspect before changing anything:
 
 ```sh
 tailscale serve status
