@@ -8,7 +8,7 @@ root() {
         sudo "$@" </dev/tty
     fi
 }
-mode=cloudflared
+mode=auto
 dir=.
 account=
 create=false
@@ -22,11 +22,11 @@ while [ "$#" -gt 0 ]; do
             shift 2 ;;
         --create-user) create=true; shift ;;
         --install-tailscale) install_ts=true; shift ;;
-        --help) echo 'Usage: connect.sh [--mode cloudflared|tailscale|funnel|local] [--dir PATH] [--port 2222] [--as-user USER] [--create-user] [--install-tailscale]'; exit 0 ;;
+        --help) echo 'Usage: jail-arena [--mode auto|cloudflared|tailscale|funnel|local] [--dir PATH] [--port 2222] [--as-user USER] [--create-user] [--install-tailscale] (default: auto, current folder/account)'; exit 0 ;;
         *) fail "Unknown option: $1" ;;
     esac
 done
-case "$mode" in cloudflared|tailscale|funnel|local) ;; *) fail 'Invalid mode.';; esac
+case "$mode" in auto|cloudflared|tailscale|funnel|local) ;; *) fail 'Invalid mode.';; esac
 case "$port" in ''|*[!0-9]*) fail 'Port must be numeric.';; esac
 [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || fail 'Port must be 1..65535.'
 dir=$(cd -- "$dir" && pwd -P) || fail 'Project folder does not exist.'
@@ -78,6 +78,19 @@ if [ "$install_ts" = true ]; then
     fi
 fi
 
+# Zero-option launcher: prefer the existing logged-in tailnet, otherwise use
+# cloudflared (installed by our installer). Never install/login/change ACLs here.
+if [ "$mode" = auto ]; then
+    if command -v tailscale >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 &&
+       tailscale status --json 2>/dev/null | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("BackendState")=="Running" else 1)' 2>/dev/null; then
+        mode=funnel
+        printf 'Using your existing Tailscale connection (public HTTPS Funnel).\n'
+    else
+        mode=cloudflared
+        printf 'Using Cloudflare for public HTTPS (no Tailscale login needed).\n'
+    fi
+fi
+
 if [ "$mode" = cloudflared ]; then
     exec arena-jail --dir "$dir" --port "$port" --ssh-port 0 --tunnel cloudflared
 fi
@@ -98,25 +111,38 @@ dns=$(printf '%s' "$status" | python3 -c 'import json,sys,re; s=json.load(sys.st
 # Refuse existing configurations rather than replacing another service. Never
 # use `serve reset` or `funnel reset`: they could destroy user-owned routes.
 config=$(tailscale serve status --json) || fail 'Cannot read Serve configuration.'
-if ! printf '%s' "$config" | python3 -c 'import json,sys; sys.exit(0 if not json.load(sys.stdin) else 1)'; then
-    printf 'Existing Tailscale configuration left unchanged. Inspect with:\n  tailscale serve status\n  tailscale funnel status\n' >&2
-    fail 'Existing configuration left unchanged. See README manual Funnel setup; do not reset unrelated services.'
+# A stale AllowFunnel flag has no handler to overwrite. Permit only that
+# exact shape on this node's 443 endpoint, not arbitrary/unknown configuration.
+if ! printf '%s' "$config" | python3 -c '
+import json,sys
+c=json.load(sys.stdin) or {}
+allowed=sys.argv[1]+":443"
+safe=isinstance(c,dict) and all((k=="AllowFunnel" and isinstance(v,dict) and all(h==allowed and isinstance(on,bool) for h,on in v.items())) or (k in ("TCP","Web","Foreground") and v in ({},None)) for k,v in c.items())
+sys.exit(0 if safe else 1)
+' "$dns"; then
+    printf 'Existing Tailscale routes left unchanged. Inspect with: tailscale serve status\n' >&2
+    fail 'Existing configuration left unchanged. Stop your previous session or choose --mode cloudflared; unrelated routes will not be overwritten.'
 fi
 arena-jail --help 2>&1 | grep -q public-url || fail 'This launcher requires arena-jail v0.2.0+ with --public-url (v0.1.0 is too old).'
 python3 - "$port" <<'PY'
 import socket,sys
-with socket.socket() as s:
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(('127.0.0.1', int(sys.argv[1])))
+try:
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(('127.0.0.1', int(sys.argv[1])))
+except OSError:
+    sys.exit('Port is already in use. Stop your previous jail-arena/arena-jail session, or choose --port NUMBER.')
 PY
 jail_pid=
 ts_pid=
+ts_log=
 cleanup() {
     trap - EXIT INT TERM HUP
-    [ -z "$ts_pid" ] || kill "$ts_pid" 2>/dev/null || :
+    [ -z "$ts_pid" ] || kill "$ts_pid" 2>/dev/null || sudo -n kill -TERM "$ts_pid" 2>/dev/null || :
     [ -z "$jail_pid" ] || kill "$jail_pid" 2>/dev/null || :
     [ -z "$ts_pid" ] || wait "$ts_pid" 2>/dev/null || :
     [ -z "$jail_pid" ] || wait "$jail_pid" 2>/dev/null || :
+    [ -z "$ts_log" ] || rm -f "$ts_log"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -134,12 +160,38 @@ while :; do
 done
 # Foreground Serve/Funnel owns a temporary config and removes it on exit.
 # Never --bg: no intentionally persistent exposure after the launcher exits.
-if [ "$mode" = tailscale ]; then
-    tailscale serve --https=443 "http://127.0.0.1:$port" </dev/null &
-else
-    tailscale funnel --https=443 "http://127.0.0.1:$port" </dev/null &
-fi
+ts_command=funnel
+[ "$mode" != tailscale ] || ts_command=serve
+ts_log=$(mktemp)
+# Start unprivileged first. Retry with sudo only on an explicit daemon
+# permission denial; never give the entire jail root or change operator rights.
+tailscale "$ts_command" --https=443 "http://127.0.0.1:$port" </dev/null >"$ts_log" 2>&1 &
 ts_pid=$!
-printf '\nEndpoint: https://%s/exec\nStop with Ctrl+C. If Serve/Funnel denies permission, configure a narrowly scoped Tailscale operator/policy; do not run arena-jail as root.\n' "$dns"
+sleep 1
+if ! kill -0 "$ts_pid" 2>/dev/null; then
+    wait "$ts_pid" 2>/dev/null || :
+    ts_pid=
+    if grep -qi 'Access denied\|permission denied\|serve config denied' "$ts_log"; then
+        printf 'Tailscale needs permission. Sudo is for forwarding only; the jail stays unprivileged.\n'
+        command -v sudo >/dev/null || fail 'sudo is required for Tailscale forwarding on this machine.'
+        if ! sudo -n -v 2>/dev/null; then
+            ( : </dev/tty ) 2>/dev/null || fail 'Run jail-arena in an interactive terminal to authorize Tailscale.'
+            sudo -v </dev/tty
+        fi
+        sudo -n tailscale "$ts_command" --https=443 "http://127.0.0.1:$port" </dev/null >"$ts_log" 2>&1 &
+        ts_pid=$!
+        sleep 1
+    else
+        cat "$ts_log" >&2
+        fail 'Tailscale could not start; jail closed. No routes were reset.'
+    fi
+fi
+if ! kill -0 "$ts_pid" 2>/dev/null; then
+    cat "$ts_log" >&2
+    fail 'Tailscale forwarding failed; jail closed.'
+fi
+cat "$ts_log"
+printf '\nReady: https://%s/exec\nPaste the agent prompt above. Ctrl+C stops this session and forwarding.\n' "$dns"
 while kill -0 "$jail_pid" 2>/dev/null && kill -0 "$ts_pid" 2>/dev/null; do sleep 1; done
+cat "$ts_log" >&2
 fail 'A session process exited; closing both services.'

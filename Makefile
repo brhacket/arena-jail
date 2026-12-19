@@ -8,6 +8,9 @@ build:
 install: build
 	install -d "$(DESTDIR)$(BINDIR)"
 	install -m 0755 bin/arena-jail "$(DESTDIR)$(BINDIR)/arena-jail"
+	install -m 0755 scripts/connect.sh "$(DESTDIR)$(BINDIR)/jail-arena"
+	install -m 0755 scripts/connect.sh "$(DESTDIR)$(BINDIR)/arena-connect"
+	install -m 0755 scripts/check-connection.py "$(DESTDIR)$(BINDIR)/arena-check-connection"
 clean:
 	rm -rf bin
 	rm -f coverage.out

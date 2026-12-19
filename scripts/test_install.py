@@ -114,7 +114,7 @@ shutil.copyfile(source,args[args.index('-o')+1])
                 sums.write(hashlib.sha256(content).hexdigest()+'  '+asset+'\n')
         result = self.run_installer()
         self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
-        for name in ('arena-connect', 'arena-check-connection'):
+        for name in ('arena-connect', 'arena-check-connection', 'jail-arena'):
             self.assertTrue(os.access(self.dest / name, os.X_OK))
 
     def test_script_checksum_mismatch_prevents_install(self):

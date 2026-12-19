@@ -25,6 +25,7 @@ jobs:
           done
           cp scripts/install.sh dist/install.sh
           cp scripts/connect.sh dist/arena-connect.sh
+          cp scripts/connect.sh dist/jail-arena.sh
           cp scripts/check-connection.py dist/arena-check-connection.py
           (cd dist && sha256sum arena-jail_linux_*.tar.gz *.sh *.py > SHA256SUMS)
       - uses: actions/upload-artifact@v4
