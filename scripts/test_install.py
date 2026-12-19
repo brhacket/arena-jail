@@ -105,6 +105,27 @@ shutil.copyfile(source,args[args.index('-o')+1])
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.dest / 'arena-jail').exists())
 
+    def test_new_release_installs_verified_launchers(self):
+        (self.fixtures / 'release.json').write_text(json.dumps({'tag_name': 'v0.2.0'}))
+        with (self.fixtures / 'SHA256SUMS').open('a') as sums:
+            for asset in ('arena-connect.sh', 'arena-check-connection.py'):
+                content = b'#!/bin/sh\nexit 0\n'
+                (self.fixtures / asset).write_bytes(content)
+                sums.write(hashlib.sha256(content).hexdigest()+'  '+asset+'\n')
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+        for name in ('arena-connect', 'arena-check-connection'):
+            self.assertTrue(os.access(self.dest / name, os.X_OK))
+
+    def test_script_checksum_mismatch_prevents_install(self):
+        (self.fixtures / 'release.json').write_text(json.dumps({'tag_name': 'v0.2.0'}))
+        (self.fixtures / 'arena-connect.sh').write_text('tampered')
+        with (self.fixtures / 'SHA256SUMS').open('a') as sums:
+            sums.write('0'*64+'  arena-connect.sh\n')
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.dest / 'arena-jail').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -65,8 +65,21 @@ base="https://github.com/brhacket/arena-jail/releases/download/$version"
 fetch "$base/$asset" "$tmp/$asset"
 fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS"
 # Check only the selected archive; never pass arbitrary checksum paths to tools.
-expected=$(python3 -c 'import re,sys; lines=open(sys.argv[1]).read().splitlines(); matches=[l.split()[0] for l in lines if len(l.split())==2 and l.split()[1]==sys.argv[2]]; assert len(matches)==1 and re.fullmatch("[0-9a-f]{64}",matches[0]), "missing/invalid checksum"; print(matches[0])' "$tmp/SHA256SUMS" "$asset")
-printf '%s  %s\n' "$expected" "$tmp/$asset" | sha256sum -c -
+verify() {
+    expected=$(python3 -c 'import re,sys; lines=open(sys.argv[1]).read().splitlines(); matches=[l.split()[0] for l in lines if len(l.split())==2 and l.split()[1]==sys.argv[2]]; assert len(matches)==1 and re.fullmatch("[0-9a-f]{64}",matches[0]), "missing/invalid checksum"; print(matches[0])' "$tmp/SHA256SUMS" "$1")
+    printf '%s  %s\n' "$expected" "$tmp/$1" | sha256sum -c -
+}
+verify "$asset"
+# v0.2.0+ publishes launchers alongside binaries. Retain explicit old-release
+# installation support without pretending v0.1.0 contains these features.
+with_scripts=false
+if [ "$version" != v0.1.0 ]; then
+    for script in arena-connect.sh arena-check-connection.py; do
+        fetch "$base/$script" "$tmp/$script"
+        verify "$script"
+    done
+    with_scripts=true
+fi
 # Extract only the expected executable, not arbitrary paths from the archive.
 tar -xzf "$tmp/$asset" -C "$tmp" arena-jail
 [ -f "$tmp/arena-jail" ] && [ ! -L "$tmp/arena-jail" ] || fail 'Invalid release archive.'
@@ -99,14 +112,26 @@ fi
 if { [ -d "$bindir" ] && [ -w "$bindir" ]; } || { [ ! -e "$bindir" ] && [ -w "$(dirname "$bindir")" ]; }; then
     mkdir -p "$bindir"
     install -m 0755 "$tmp/arena-jail" "$bindir/arena-jail"
+    if [ "$with_scripts" = true ]; then
+        install -m 0755 "$tmp/arena-connect.sh" "$bindir/arena-connect"
+        install -m 0755 "$tmp/arena-check-connection.py" "$bindir/arena-check-connection"
+    fi
     if [ "$cloud_install" = true ]; then install -m 0755 "$tmp/cloudflared" "$bindir/cloudflared"; fi
 else
     as_root install -d "$bindir"
     as_root install -m 0755 "$tmp/arena-jail" "$bindir/arena-jail"
+    if [ "$with_scripts" = true ]; then
+        as_root install -m 0755 "$tmp/arena-connect.sh" "$bindir/arena-connect"
+        as_root install -m 0755 "$tmp/arena-check-connection.py" "$bindir/arena-check-connection"
+    fi
     if [ "$cloud_install" = true ]; then as_root install -m 0755 "$tmp/cloudflared" "$bindir/cloudflared"; fi
 fi
 printf '\nInstalled arena-jail %s. No repository checkout or Go compiler needed.\n' "$version"
 case ":$PATH:" in *":$bindir:"*) ;; *) printf 'Add this directory to PATH: %s\n' "$bindir" ;; esac
+if [ "$with_scripts" = true ]; then
+    printf '\nTailscale Funnel: arena-connect --mode funnel --dir .\n'
+    printf 'Connection check: arena-check-connection https://YOUR-ENDPOINT\n'
+fi
 printf '\nRun in your project folder:\n  arena-jail --dir .\n\n'
 printf 'If Bubblewrap reports a namespace/policy error, stop and check your distro policy.\n'
 printf 'The installer does not disable SELinux/AppArmor or enable unsafe fallback mode.\n'

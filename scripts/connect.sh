@@ -98,8 +98,11 @@ dns=$(printf '%s' "$status" | python3 -c 'import json,sys,re; s=json.load(sys.st
 # Refuse existing configurations rather than replacing another service. Never
 # use `serve reset` or `funnel reset`: they could destroy user-owned routes.
 config=$(tailscale serve status --json) || fail 'Cannot read Serve configuration.'
-printf '%s' "$config" | python3 -c 'import json,sys; s=json.load(sys.stdin); assert not s, "existing Tailscale Serve/Funnel config; use a dedicated node or remove it yourself"' || fail 'Existing configuration left unchanged.'
-arena-jail --help 2>&1 | grep -q public-url || fail 'This launcher requires the next arena-jail release with --public-url (v0.1.0 is too old).'
+if ! printf '%s' "$config" | python3 -c 'import json,sys; sys.exit(0 if not json.load(sys.stdin) else 1)'; then
+    printf 'Existing Tailscale configuration left unchanged. Inspect with:\n  tailscale serve status\n  tailscale funnel status\n' >&2
+    fail 'Existing configuration left unchanged. See README manual Funnel setup; do not reset unrelated services.'
+fi
+arena-jail --help 2>&1 | grep -q public-url || fail 'This launcher requires arena-jail v0.2.0+ with --public-url (v0.1.0 is too old).'
 python3 - "$port" <<'PY'
 import socket,sys
 with socket.socket() as s:

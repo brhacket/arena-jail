@@ -33,7 +33,8 @@ No Git, Go compiler, or build tools are required. It:
    or `pacman` (asks for sudo when needed).
 3. Downloads the official cloudflared binary if missing, and verifies its
    SHA-256 digest against GitHub release metadata.
-4. Installs executables in `/usr/local/bin`, ready to run.
+4. Installs `arena-jail`, `arena-connect`, and `arena-check-connection` in
+   `/usr/local/bin`, ready to run (helper commands require v0.2.0+).
 
 **Availability:** this command requires a published GitHub release and the
 installer script on `main`. Adding the code alone does not publish a release.
@@ -82,11 +83,22 @@ export PATH="$HOME/.local/bin:$PATH"
 arena-jail --dir /path/to/project
 ```
 
-## Scripted connection experiments (next release)
+## Tailscale and scripted connections (v0.2.0+)
 
-**These launchers need a binary with `--public-url`; v0.1.0 is too old for the
-Tailscale modes.** Install the next release after these changes are merged and
-published. Cloudflare/local modes also work with v0.1.0.
+Re-run the one-command installer to update from v0.1.0. It now installs three
+commands: `arena-jail`, `arena-connect`, and `arena-check-connection`. All downloaded
+binaries and helper scripts are checked against the release's `SHA256SUMS`.
+No source checkout or Go compiler is needed.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/brhacket/arena-jail/main/scripts/install.sh | sh
+arena-connect --mode funnel --dir .
+```
+
+Use `--mode tailscale` for private Serve, `--mode cloudflared` for Cloudflare,
+or `--mode local` for a loopback-only test. Tailscale modes need v0.2.0+; v0.1.0
+does not support `--public-url`. Release archives also include the scripts,
+README and license. Standalone scripts are attached to each release.
 
 Download just the launcher (not the repository) and run it from your terminal:
 
@@ -146,6 +158,60 @@ agent's outbound allowlist may still block its `*.ts.net` hostname. Neither mode
 bypasses platform restrictions.** Success on your computer does not establish
 that Arena can connect. If all external destinations are blocked, you need a
 platform-supported connector or a different agent runtime.
+
+### Existing Funnel configuration or permission errors (manual setup)
+
+The launcher deliberately refuses existing Serve/Funnel configuration—even an
+orphaned `funnel=on` entry with no handler. That is not a sandbox failure. Inspect
+it before changing anything:
+
+```sh
+tailscale serve status
+tailscale funnel status
+```
+
+If there are unrelated handlers, stop and use a dedicated node or coordinate
+with their owner. Do not blindly run a reset. For a node you control with no
+unrelated handler, this two-terminal flow was verified by a user on Fedora:
+
+**Terminal 1, as your regular user, in the project folder:**
+
+```sh
+arena-jail --dir . --tunnel none --ssh-port 0 \
+  --public-url https://YOUR-MACHINE.YOUR-TAILNET.ts.net
+```
+
+Use the hostname shown by `tailscale funnel status`. `--public-url` automatically
+puts it in the agent prompt. Keep this terminal open; do not add `&`.
+
+**Terminal 2:**
+
+```sh
+sudo tailscale funnel --https=443 http://127.0.0.1:2222
+```
+
+Only the Tailscale forwarding command uses sudo, **not arena-jail**. This avoids
+granting permanent operator privileges. Check the command's printed forwarding
+URL; it must match `--public-url`. Stop if it reports a conflicting configuration.
+
+**Terminal 3, unauthenticated check:**
+
+```sh
+arena-check-connection https://YOUR-MACHINE.YOUR-TAILNET.ts.net
+```
+
+Expected result is HTTP 401 (reachable, authentication required). Then run the
+same check from the actual agent runtime, if its network policy permits it.
+The user-reported test succeeded with Funnel from an agent runtime; this is not
+a guarantee for every Arena session or network policy. After confirming access,
+give only the intended agent the generated prompt and start with `pwd && ls -la`.
+The target is your local `/workspace`, not the agent's cloud checkout.
+
+Treat the prompt as a session password. Never commit it or include it in issue
+reports. Press Ctrl+C in **both** terminals when finished. If you accidentally
+started arena-jail in the background, use `jobs -l` to identify its job before
+stopping it; Ctrl+C in the Funnel terminal does not stop that separate jail.
+Stopping arena-jail revokes the token regardless of retained Tailscale state.
 
 ### Optional separate Linux user
 

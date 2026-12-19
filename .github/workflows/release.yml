@@ -13,16 +13,20 @@ jobs:
         with:
           go-version: '1.25.x'
       - run: go mod verify && go test -race ./... && go vet ./...
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Build static Linux binaries and checksums
         run: |
           set -euo pipefail
           mkdir -p dist
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags='-s -w' -o dist/arena-jail ./cmd/arena-jail
-            tar -czf "dist/arena-jail_linux_${arch}.tar.gz" -C dist arena-jail
+            tar -czf "dist/arena-jail_linux_${arch}.tar.gz" -C dist arena-jail -C "$GITHUB_WORKSPACE" LICENSE README.md CHANGELOG.md scripts/connect.sh scripts/check-connection.py
             rm dist/arena-jail
           done
-          (cd dist && sha256sum arena-jail_linux_*.tar.gz > SHA256SUMS)
+          cp scripts/install.sh dist/install.sh
+          cp scripts/connect.sh dist/arena-connect.sh
+          cp scripts/check-connection.py dist/arena-check-connection.py
+          (cd dist && sha256sum arena-jail_linux_*.tar.gz *.sh *.py > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: linux-binaries
