@@ -92,12 +92,12 @@ func run() error {
 		var output strings.Builder
 		preflight := "true"
 		if *guiEnabled {
-			preflight = "command -v Xvfb >/dev/null && command -v import >/dev/null"
+			preflight = "command -v Xvfb >/dev/null && command -v import >/dev/null && set -- /usr/share/glvnd/egl_vendor.d/*mesa*.json && test -r \"$1\""
 		}
 		code, e := r.RunIO(check, preflight, false, nil, &output, &output)
 		stop()
 		if e != nil || code != 0 {
-			return fmt.Errorf("bubblewrap preflight failed (exit %d): %v %s; check distro namespace policy; for GUI install Xvfb and ImageMagick (jail-arena --gui)", code, e, output.String())
+			return fmt.Errorf("bubblewrap preflight failed (exit %d): %v %s; check distro namespace policy; for GUI install Xvfb, ImageMagick and Mesa EGL (jail-arena --gui)", code, e, output.String())
 		}
 	}
 	user, err := secret(8)

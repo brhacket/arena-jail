@@ -50,7 +50,21 @@ func (r *Runner) guiArgs(command string, g *guiOptions) []string {
 
 const guiScript = `set -eu
 export DISPLAY=:77
-export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+# Software rendering alone does NOT constrain GLVND vendor discovery. On
+# mixed NVIDIA/Mesa hosts Xvfb can otherwise dlopen NVIDIA EGL and crash before
+# the app starts. Pin both the server and its child app to the system Mesa ICD.
+mesa_egl=
+for candidate in /usr/share/glvnd/egl_vendor.d/*mesa*.json; do
+ if test -r "$candidate"; then mesa_egl=$candidate; break; fi
+done
+test -n "$mesa_egl" || { echo 'Mesa EGL manifest missing: install mesa-libEGL (Fedora) or libegl-mesa0 (Debian/Ubuntu), then rerun jail-arena --gui.' >&2; exit 126; }
+export __EGL_VENDOR_LIBRARY_FILENAMES="$mesa_egl"
+export __EGL_VENDOR_LIBRARY_DIRS=/tmp/mesa-egl-only
+mkdir -m 700 "$__EGL_VENDOR_LIBRARY_DIRS"
+export __GLX_VENDOR_LIBRARY_NAME=mesa
+export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe MESA_LOADER_DRIVER_OVERRIDE=swrast
+export __NV_PRIME_RENDER_OFFLOAD=0 DRI_PRIME=0
+printf 'Private GUI renderer: Mesa llvmpipe; EGL manifest: %s\n' "$mesa_egl" >&2
 export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11
 export XDG_RUNTIME_DIR=/tmp/runtime
 mkdir -m 700 "$XDG_RUNTIME_DIR"

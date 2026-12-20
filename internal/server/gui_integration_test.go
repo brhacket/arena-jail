@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 )
 
 func TestGUIBubblewrapIntegration(t *testing.T) {
-	for _, tool := range []string{"bwrap", "Xvfb", "import", "xlogo"} {
+	for _, tool := range []string{"bwrap", "Xvfb", "import", "xlogo", "glxinfo"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			if os.Getenv("ARENA_REQUIRE_GUI") == "1" {
 				t.Fatalf("missing %s", tool)
@@ -40,7 +41,7 @@ func TestGUIBubblewrapIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	if err = m.Start(GUIRequest{Cmd: `test "$DISPLAY" = :77 && test ! -S /run/user/1000/wayland-0 && xlogo -geometry 120x120+10+10`, Width: 320, Height: 240, Timeout: 20}); err != nil {
+	if err = m.Start(GUIRequest{Cmd: `test "$DISPLAY" = :77 && test ! -S /run/user/1000/wayland-0 && test "$__GLX_VENDOR_LIBRARY_NAME" = mesa && test -r "$__EGL_VENDOR_LIBRARY_FILENAMES" && glxinfo -B && xlogo -geometry 120x120+10+10`, Width: 320, Height: 240, Timeout: 20}); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(15 * time.Second)
@@ -71,6 +72,13 @@ func TestGUIBubblewrapIntegration(t *testing.T) {
 	}
 	if !visible {
 		t.Fatalf("no app pixels appeared: %+v", m.Status())
+	}
+	status := m.Status()
+	if !strings.Contains(strings.ToLower(status.Stdout), "llvmpipe") {
+		t.Fatalf("expected actual software renderer, got: %+v", status)
+	}
+	if !strings.Contains(status.Stderr, "Private GUI renderer: Mesa llvmpipe;") {
+		t.Fatalf("missing Mesa selection diagnostic: %+v", status)
 	}
 	if err = m.Stop(context.Background()); err != nil {
 		t.Fatal(err)

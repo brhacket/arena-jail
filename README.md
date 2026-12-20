@@ -115,6 +115,28 @@ mode provides screenshots only, with no mouse/keyboard endpoints. GUI networking
 is always disabled, even when ordinary `/exec` networking was explicitly enabled.
 `--unsafe-no-sandbox` cannot enable GUI without working Bubblewrap.
 
+### NVIDIA/mixed-driver hosts
+
+Use **v0.4.1 or newer**. Earlier builds could let Xvfb discover NVIDIA's EGL
+vendor library despite `LIBGL_ALWAYS_SOFTWARE`, crashing before any frame existed.
+The isolated job now pins `__EGL_VENDOR_LIBRARY_FILENAMES` to the system Mesa
+manifest and `__GLX_VENDOR_LIBRARY_NAME=mesa`, with swrast/llvmpipe and PRIME
+offload disabled. Both Xvfb and the app inherit this private software-rendering
+environment. Your actual desktop/driver configuration is not changed.
+
+`jail-arena --gui` also checks for Mesa EGL when Xvfb/ImageMagick are already
+present, and installs the missing dependencies. Fedora needs `mesa-libEGL`,
+`mesa-libGL` and `mesa-dri-drivers`; Debian/Ubuntu needs `libegl-mesa0`,
+`libglx-mesa0` and the Mesa DRI drivers. Missing Mesa fails with an actionable
+error instead of silently selecting another vendor. Do not uninstall NVIDIA
+or disable host security features to work around a private-display crash.
+
+If `/gui/screenshot` returns 409, inspect `/gui/status`: an **exited** job needs
+the underlying error fixed and a new `/gui/start`, not endless screenshot
+retries. After an update, stop and restart the jail so its supervisor uses the
+new code. This fix is tested with a real Mesa llvmpipe renderer and simulated
+NVIDIA-preferring configuration, not on every proprietary-driver version.
+
 ### Godot example
 
 Install an X11-capable Godot executable using your distro, or place an extracted
