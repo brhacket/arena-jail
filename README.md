@@ -94,6 +94,91 @@ export PATH="$HOME/.local/bin:$PATH"
 arena-jail --dir /path/to/project
 ```
 
+## Graphical apps and screenshots (v0.4.0+)
+
+Use the same one-terminal launcher, with one opt-in flag:
+
+```sh
+jail-arena --gui
+```
+
+It installs missing **Xvfb, ImageMagick and software-rendering dependencies**
+through your package manager (may ask for sudo). It then starts the normal jail
+and HTTPS tunnel. The agent prompt includes the graphical API instructions.
+Without `--gui`, these endpoints do not exist. The low-level binary also accepts
+`arena-jail --gui` if you manage dependencies/tunneling yourself.
+
+This is **not remote access to your actual desktop**. A private virtual X11
+screen and the app run together **inside Bubblewrap**. No host X11/Wayland socket,
+DBus session, real display credentials, input devices or GPU are mounted. This
+mode provides screenshots only, with no mouse/keyboard endpoints. GUI networking
+is always disabled, even when ordinary `/exec` networking was explicitly enabled.
+`--unsafe-no-sandbox` cannot enable GUI without working Bubblewrap.
+
+### Godot example
+
+Install an X11-capable Godot executable using your distro, or place an extracted
+portable Linux executable **inside the project** before starting the jail. The
+launcher installs display tools, **not Godot itself**. Host Flatpak installations
+and executables in your real home are deliberately not exposed. Godot 4 normally
+needs OpenGL compatibility/software rendering rather than Vulkan in Xvfb.
+
+The agent can start a persistent GUI job (use the actual executable name, e.g.
+`godot`, `godot4` or `/workspace/tools/Godot`):
+
+```sh
+curl -sS "$ARENA_URL/gui/start" \
+  -H "Authorization: Bearer $ARENA_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"cmd":"godot --editor --path /workspace --rendering-method gl_compatibility --display-driver x11","width":1280,"height":720,"timeout":300}'
+```
+
+To run the project rather than the editor, omit `--editor`. Apps must be automated
+with their own command flags/scripts; this release does not add remote input.
+For engines that need interaction, prepare a test scene/script that performs
+the desired actions automatically. A lightweight desktop/window manager is not
+provided. Native Wayland-only apps and hardware/Vulkan-only rendering are not
+supported by this Xvfb backend.
+
+All GUI endpoints use **the same bearer authentication** as `/exec`:
+
+| Endpoint | Result |
+| --- | --- |
+| `POST /gui/start` | JSON `cmd`, optional `width`, `height`, `timeout`; returns 202 |
+| `GET /gui/status` | `idle`, `running` or `exited`, dimensions, bounded stdout/stderr and final `exit_code` |
+| `GET /gui/screenshot` | `image/png` of the virtual display; 409 if not ready/no active job |
+| `POST /gui/stop` | Cancel the app, X server and descendants; return status |
+
+Download a screenshot on the **agent side**, then open it with the agent's
+image-viewing tool:
+
+```sh
+curl --fail-with-body -sS "$ARENA_URL/gui/screenshot" \
+  -H "Authorization: Bearer $ARENA_TOKEN" -o gui.png
+```
+
+Frames refresh about once per second and can initially be blank while the app
+loads. Retry a 409 after checking `/gui/status`; an exited app cannot produce
+new frames. One GUI job runs at a time; start another after stop/exit. Width is
+320–1920, height 240–1080 (defaults 1280×720). Lifetime defaults to 300 seconds,
+maximum 1800. GUI execution occupies one of the four shared execution slots.
+A start response means accepted, not that the app has finished loading. App
+failures/missing libraries appear in status logs. Stop and restart for a new
+command. Each GUI job has a fresh display/home/tmp; project files persist.
+Ordinary `/exec` shells cannot attach to this display—use `/gui/start` to launch
+the app and its startup script together.
+
+Screenshot bytes cross a private temporary export mount. The server refuses
+symlinks, non-regular files, oversized exports and mismatched PNG dimensions.
+Exports are removed after exit/stop/shutdown. Screenshots/logs may expose project
+secrets: share only with the intended agent and do not commit them. As with
+shell execution, there are no memory/disk/CPU quotas: graphical workloads can
+exhaust host resources; use a VM/cgroups for hostile workloads.
+
+For a separate Linux account, install display dependencies from your normal
+administrator-enabled account first; a password-locked sandbox account should
+not have package-manager sudo privileges.
+
 ## Tailscale and scripted connections (v0.2.0+)
 
 Re-run the installer to update. The recommended command is simply:
@@ -311,6 +396,7 @@ arena-jail --dir . --allow-network     # opt in to host networking
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
+| `--gui` | false | Private Xvfb app sessions and screenshot API; requires Bubblewrap |
 | `--dir` | `.` | Existing project directory, resolved to an absolute real path |
 | `--port` | `2222` | HTTP port; `0` chooses a free port |
 | `--ssh-port` | `2223` | Separate SSH port; `0` disables SSH |

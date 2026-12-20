@@ -13,6 +13,8 @@ dir=.
 account=
 create=false
 install_ts=false
+gui=false
+gui_arg=
 port=2222
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -20,9 +22,10 @@ while [ "$#" -gt 0 ]; do
             [ "$#" -ge 2 ] || fail "$1 needs a value"
             case "$1" in --mode) mode=$2;; --dir) dir=$2;; --as-user) account=$2;; --port) port=$2;; esac
             shift 2 ;;
+        --gui) gui=true; gui_arg=--gui; shift ;;
         --create-user) create=true; shift ;;
         --install-tailscale) install_ts=true; shift ;;
-        --help) echo 'Usage: jail-arena [--mode auto|cloudflared|tailscale|funnel|local] [--dir PATH] [--port 2222] [--as-user USER] [--create-user] [--install-tailscale] (default: auto, current folder/account)'; exit 0 ;;
+        --help) echo 'Usage: jail-arena [--mode auto|cloudflared|tailscale|funnel|local] [--dir PATH] [--port 2222] [--as-user USER] [--create-user] [--install-tailscale] [--gui] (default: auto, current folder/account)'; exit 0 ;;
         *) fail "Unknown option: $1" ;;
     esac
 done
@@ -48,10 +51,10 @@ if [ -n "$account" ]; then
     # supported by the bootstrap command in README (which saves the script).
     [ -f "$0" ] || fail '--as-user requires running connect.sh from a saved file.'
     if [ "$(id -u)" -eq 0 ]; then
-        sudo -H -u "$account" env PATH="/usr/local/bin:/usr/bin:/bin" sh -s -- --mode "$mode" --dir "$dir" --port "$port" < "$0"
+        sudo -H -u "$account" env PATH="/usr/local/bin:/usr/bin:/bin" sh -s -- --mode "$mode" --dir "$dir" --port "$port" $gui_arg < "$0"
     else
         sudo -v </dev/tty
-        sudo -n -H -u "$account" env PATH="/usr/local/bin:/usr/bin:/bin" sh -s -- --mode "$mode" --dir "$dir" --port "$port" < "$0"
+        sudo -n -H -u "$account" env PATH="/usr/local/bin:/usr/bin:/bin" sh -s -- --mode "$mode" --dir "$dir" --port "$port" $gui_arg < "$0"
     fi
     exit "$?"
 fi
@@ -59,6 +62,26 @@ fi
 [ -r "$dir" ] && [ -w "$dir" ] && [ -x "$dir" ] || fail 'Selected user needs read/write/traverse permission on the project. Ownership/permissions were NOT changed.'
 command -v arena-jail >/dev/null || fail 'Install arena-jail first (see README curl installer).'
 command -v bwrap >/dev/null || fail 'Install Bubblewrap; this launcher never enables unsafe mode.'
+
+# --gui is explicit permission to install ONLY virtual-display/rendering tools.
+# No host display socket/session credentials are passed to the sandbox.
+if [ "$gui" = true ]; then
+    arena-jail --help 2>&1 | grep -q -- '-gui' || fail 'GUI needs arena-jail v0.4.0+; rerun the installer.'
+    if ! command -v Xvfb >/dev/null 2>&1 || ! command -v import >/dev/null 2>&1; then
+        printf 'Installing private GUI display tools (may request sudo)…\n'
+        if command -v dnf >/dev/null 2>&1; then
+            root dnf install -y xorg-x11-server-Xvfb ImageMagick mesa-dri-drivers mesa-libGL
+        elif command -v apt-get >/dev/null 2>&1; then
+            root apt-get update
+            root apt-get install -y xvfb imagemagick libgl1-mesa-dri libgl1
+        elif command -v pacman >/dev/null 2>&1; then
+            root pacman -S --needed --noconfirm xorg-server-xvfb imagemagick mesa
+        else
+            fail 'Install Xvfb, ImageMagick and Mesa with your package manager, then rerun --gui.'
+        fi
+    fi
+    printf 'GUI: private virtual display only; no access to your actual desktop.\n'
+fi
 
 if [ "$install_ts" = true ]; then
     [ -z "$account" ] || fail 'Install Tailscale before selecting --as-user.'
@@ -92,10 +115,10 @@ if [ "$mode" = auto ]; then
 fi
 
 if [ "$mode" = cloudflared ]; then
-    exec arena-jail --dir "$dir" --port "$port" --ssh-port 0 --tunnel cloudflared
+    exec arena-jail --dir "$dir" --port "$port" --ssh-port 0 --tunnel cloudflared $gui_arg
 fi
 if [ "$mode" = local ]; then
-    exec arena-jail --dir "$dir" --port "$port" --ssh-port 0 --tunnel none
+    exec arena-jail --dir "$dir" --port "$port" --ssh-port 0 --tunnel none $gui_arg
 fi
 command -v tailscale >/dev/null || fail 'Tailscale missing. Run this script with --install-tailscale first.'
 command -v python3 >/dev/null || fail 'python3 is required to inspect Tailscale status safely.'
@@ -148,7 +171,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 # --public-url changes only the displayed prompt, not bind address or auth.
-arena-jail --dir "$dir" --port "$port" --ssh-port 0 --tunnel none --public-url "https://$dns" </dev/null &
+arena-jail --dir "$dir" --port "$port" --ssh-port 0 --tunnel none --public-url "https://$dns" $gui_arg </dev/null &
 jail_pid=$!
 n=0
 while :; do

@@ -43,7 +43,7 @@ else:
         self.script('arena-jail', f'''#!{sys.executable}
 import http.server,os,pathlib,sys
 if '--help' in sys.argv:
- print('--public-url');sys.exit(0)
+ print('--public-url --gui');sys.exit(0)
 root=pathlib.Path(os.environ['TEST_ROOT'])
 (root/'args').write_text(' '.join(sys.argv[1:]))
 (root/'jail-pid').write_text(str(os.getpid()))
@@ -181,6 +181,18 @@ import json,os,pathlib,sys
         self.assertNotEqual(result.returncode,0)
         pid=int((self.root/'jail-pid').read_text())
         with self.assertRaises(ProcessLookupError): os.kill(pid,0)
+
+    def test_gui_flag_passed_without_host_display(self):
+        self.env['TS_OFF']='1'
+        self.env['DISPLAY']='HOST_DISPLAY_MUST_NOT_BE_BOUND'
+        self.script('Xvfb','#!/bin/sh\nexit 0\n')
+        self.script('import','#!/bin/sh\nexit 0\n')
+        self.script('arena-jail', '#!/bin/sh\nif [ "$1" = "--help" ]; then echo "--gui --public-url"; exit 0; fi\nprintf "%s\\n" "$@" > "$TEST_ROOT/args"\n')
+        result=subprocess.run(self.command('auto')+['--gui'],env=self.env,capture_output=True,timeout=5)
+        self.assertEqual(result.returncode,0,result.stderr)
+        args=(self.root/'args').read_text()
+        self.assertIn('--gui',args)
+        self.assertNotIn('HOST_DISPLAY',args)
 
     def test_account_creation_requires_explicit_account(self):
         result = subprocess.run(self.command()+['--create-user'], env=self.env,

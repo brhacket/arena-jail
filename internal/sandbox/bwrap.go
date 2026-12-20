@@ -88,6 +88,10 @@ func CheckFallback(command string) error {
 }
 
 func (r *Runner) RunIO(ctx context.Context, command string, shell bool, in io.Reader, out, errOut io.Writer) (int, error) {
+	return r.runIO(ctx, command, shell, in, out, errOut, nil)
+}
+
+func (r *Runner) runIO(ctx context.Context, command string, shell bool, in io.Reader, out, errOut io.Writer, gui *guiOptions) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 124, err
 	}
@@ -110,7 +114,11 @@ func (r *Runner) RunIO(ctx context.Context, command string, shell bool, in io.Re
 	}
 	var cmd *exec.Cmd
 	if r.Isolated() {
-		cmd = exec.CommandContext(ctx, r.Bwrap, r.Args(command, shell)...)
+		args := r.Args(command, shell)
+		if gui != nil {
+			args = r.guiArgs(command, gui)
+		}
+		cmd = exec.CommandContext(ctx, r.Bwrap, args...)
 	} else {
 		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", command)
 	}

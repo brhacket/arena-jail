@@ -50,6 +50,7 @@ func run() error {
 	unsafe := flag.Bool("unsafe-no-sandbox", false, "allow NO filesystem/process isolation if bwrap is absent")
 	network := flag.Bool("allow-network", false, "allow sandbox commands to access the host network (including localhost)")
 	insecure := flag.Bool("allow-insecure-tunnel", false, "allow plaintext bore tunnel (exposes credentials and commands)")
+	guiEnabled := flag.Bool("gui", false, "enable isolated Xvfb apps and screenshot API (no host desktop access)")
 	noClipboard := flag.Bool("no-clipboard", false, "do not copy the agent prompt to the clipboard")
 	flag.Parse()
 	if runtime.GOOS != "linux" {
@@ -76,6 +77,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if *guiEnabled && !r.Isolated() {
+		return errors.New("--gui requires working Bubblewrap; unsafe fallback is forbidden")
+	}
 	if !r.Isolated() {
 		fmt.Fprintln(os.Stderr, "\n!!! SECURITY WARNING: BUBBLEWRAP MISSING — NO SANDBOX !!!\nCommands run with YOUR full host permissions. Path checks are bypassable.\nOnly connect a fully trusted agent; NEVER treat this mode as confinement.")
 	}
@@ -86,10 +90,14 @@ func run() error {
 	if r.Isolated() {
 		check, stop := context.WithTimeout(ctx, 5*time.Second)
 		var output strings.Builder
-		code, e := r.RunIO(check, "true", false, nil, &output, &output)
+		preflight := "true"
+		if *guiEnabled {
+			preflight = "command -v Xvfb >/dev/null && command -v import >/dev/null"
+		}
+		code, e := r.RunIO(check, preflight, false, nil, &output, &output)
 		stop()
 		if e != nil || code != 0 {
-			return fmt.Errorf("bubblewrap preflight failed (exit %d): %v %s; enable unprivileged user namespaces / check distro policy", code, e, output.String())
+			return fmt.Errorf("bubblewrap preflight failed (exit %d): %v %s; check distro namespace policy; for GUI install Xvfb and ImageMagick (jail-arena --gui)", code, e, output.String())
 		}
 	}
 	user, err := secret(8)
@@ -111,7 +119,15 @@ func run() error {
 	}
 	defer httpLn.Close()
 	actualPort := httpLn.Addr().(*net.TCPAddr).Port
-	httpServer := &http.Server{Handler: server.NewHTTPHandler(ctx, r, token), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 310 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
+	var guiManager *server.GUIManager
+	if *guiEnabled {
+		guiManager, err = server.NewGUIManager(ctx, r)
+		if err != nil {
+			return err
+		}
+		defer guiManager.Close()
+	}
+	httpServer := &http.Server{Handler: server.NewHTTPHandler(ctx, r, token, guiManager), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 310 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
 	errs := make(chan error, 2)
 	go func() {
 		if e := httpServer.Serve(httpLn); e != nil && !errors.Is(e, http.ErrServerClosed) {
@@ -188,6 +204,10 @@ func run() error {
 		fmt.Println("WARNING: PLAINTEXT TCP tunnel — not HTTPS. Do not use on untrusted networks.")
 	}
 	text := prompt.Generate(url, token, workspace)
+	if *guiEnabled {
+		fmt.Println("GUI: isolated virtual display enabled; screenshots only, NO host desktop/input access.")
+		text += "\n\n" + prompt.GUIInstructions(url)
+	}
 	if !r.Isolated() {
 		text = "WARNING: THIS SESSION HAS NO ISOLATION. Commands have full host access.\n" + text
 	}

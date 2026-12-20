@@ -19,3 +19,12 @@ func TestGenerate(t *testing.T) {
 		t.Fatal("missing border")
 	}
 }
+
+func TestGUIInstructions(t *testing.T) {
+	text := GUIInstructions("https://machine.example.ts.net/")
+	for _, want := range []string{"https://machine.example.ts.net/gui/start", "/gui/status", "/gui/screenshot", "/gui/stop", "NO input-control APIs", "Godot must be installed separately"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %s", want)
+		}
+	}
+}
