@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.4.0
+
+- Add opt-in `jail-arena --gui`: a private Xvfb display runs with the app inside
+  Bubblewrap, never connected to the host desktop, input devices or GPU.
+- Add authenticated GUI start/status/PNG screenshot/stop endpoints, bounded
+  logs/frames, one concurrent GUI job, timeouts, cancellation and cleanup.
+- Force GUI network isolation even if ordinary command networking is enabled,
+  preventing private X socket exposure through the host network namespace.
+- Add on-demand virtual-display dependency installation and agent instructions
+  for Godot/OpenGL software rendering. No keyboard/mouse control is exposed.
+- Validate exported screenshots without following symlinks or blocking on FIFOs.
+- Add real Bubblewrap/Xvfb screenshot integration in CI plus API and security
+  regression tests. Godot itself must be installed separately.
+
 ## v0.3.0
 
 - Add `jail-arena`: one foreground command from the project folder starts the

@@ -56,3 +56,25 @@ func Box(text string) string {
 	b.WriteString(border)
 	return b.String()
 }
+
+// GUIInstructions carries no extra secret: all routes use the session bearer.
+func GUIInstructions(url string) string {
+	return fmt.Sprintf(`ISOLATED GRAPHICAL APPS (screenshots only; not my actual desktop)
+Use the SAME Authorization header for every request below.
+POST %s/gui/start with JSON such as:
+{"cmd":"godot --editor --path /workspace --rendering-method gl_compatibility --display-driver x11","width":1280,"height":720,"timeout":300}
+Use the installed app's actual executable name or a portable binary inside
+/workspace. Godot must be installed separately; host Flatpak/home apps are not
+exposed. GUI app shells start at /workspace. X11 DISPLAY and software rendering
+are configured automatically. No host display, mouse or keyboard is accessible.
+Start returns HTTP 202. GET /gui/status for stdout/stderr and exit status.
+GET /gui/screenshot to download a PNG and open it with your image-viewing tool.
+HTTP 409 from screenshot means no frame yet (or job ended); check status, wait
+one second, then retry. The virtual screen refreshes about once per second;
+initial frames may be blank while the app loads. POST /gui/stop to end the job.
+One GUI job at a time; maximum 1800 seconds. Start a new job after exit/stop.
+GUI processes are separate from /exec: its DISPLAY is not accessible there.
+Use app scripts/CLI flags to automate actions; there are NO input-control APIs.
+GUI networking is always disabled, even if ordinary command networking is on.
+Screenshots may contain project secrets; keep them out of commits and logs.`, strings.TrimRight(url, "/"))
+}

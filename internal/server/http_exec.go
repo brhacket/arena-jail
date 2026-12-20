@@ -48,17 +48,9 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func NewHTTPHandler(parent context.Context, r *sandbox.Runner, token string) http.Handler {
+func NewHTTPHandler(parent context.Context, r *sandbox.Runner, token string, gui ...*GUIManager) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/exec", func(w http.ResponseWriter, req *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		// Browsers do not get CORS permission: this API is for agent-side clients.
-		if subtle.ConstantTimeCompare([]byte(req.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
 		if req.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
 			http.Error(w, "method not allowed", 405)
@@ -94,5 +86,17 @@ func NewHTTPHandler(parent context.Context, r *sandbox.Runner, token string) htt
 		}
 		_ = json.NewEncoder(w).Encode(ExecResponse{stdout.b.String(), stderr.b.String(), code, stdout.truncated || stderr.truncated})
 	})
-	return mux
+	if len(gui) > 0 && gui[0] != nil {
+		registerGUI(mux, gui[0])
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		if subtle.ConstantTimeCompare([]byte(req.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		mux.ServeHTTP(w, req)
+	})
 }
