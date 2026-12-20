@@ -183,6 +183,13 @@ import json,os,pathlib,sys
         with self.assertRaises(ProcessLookupError): os.kill(pid,0)
 
     def test_gui_flag_passed_without_host_display(self):
+        # Probe is a host dependency check, unrelated to the runtime graphics
+        # environment. Keep tests independent of host Mesa installation.
+        self.script('python3', f'''#!{sys.executable}
+import os,sys
+if len(sys.argv)>2 and '__arena_mesa_probe__' in sys.argv[2]:sys.exit(0)
+os.execv(sys.executable,[sys.executable]+sys.argv[1:])
+''')
         self.env['TS_OFF']='1'
         self.env['DISPLAY']='HOST_DISPLAY_MUST_NOT_BE_BOUND'
         self.script('Xvfb','#!/bin/sh\nexit 0\n')

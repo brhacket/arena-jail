@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25.x'
-      - run: sudo apt-get update && sudo apt-get install -y bubblewrap xvfb imagemagick x11-apps
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap xvfb imagemagick x11-apps mesa-utils libegl-mesa0 libglx-mesa0 libgl1-mesa-dri
       # Dedicated disposable runner only; recent Ubuntu restricts unprivileged
       # user namespaces through AppArmor. Never change this on a user's host.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

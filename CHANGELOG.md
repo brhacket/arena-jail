@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.4.1
+
+- Pin the private Xvfb server and app to the system Mesa EGL manifest and Mesa
+  GLX vendor, not just LIBGL_ALWAYS_SOFTWARE. Prevent GLVND from auto-selecting
+  proprietary NVIDIA EGL on mixed-driver hosts. Force swrast/llvmpipe and disable
+  PRIME offload in the isolated job only; leave host GPU configuration untouched.
+- Require Mesa EGL during GUI dependency checks even when Xvfb/ImageMagick were
+  already installed. Fail clearly if no system Mesa manifest exists.
+- Test overridden NVIDIA-preferring environment variables and mixed-vendor
+  manifests, and require real Mesa llvmpipe rendering via glxinfo in GUI CI.
+
 ## v0.4.0
 
 - Add opt-in `jail-arena --gui`: a private Xvfb display runs with the app inside

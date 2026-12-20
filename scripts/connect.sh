@@ -67,13 +67,17 @@ command -v bwrap >/dev/null || fail 'Install Bubblewrap; this launcher never ena
 # No host display socket/session credentials are passed to the sandbox.
 if [ "$gui" = true ]; then
     arena-jail --help 2>&1 | grep -q -- '-gui' || fail 'GUI needs arena-jail v0.4.0+; rerun the installer.'
-    if ! command -v Xvfb >/dev/null 2>&1 || ! command -v import >/dev/null 2>&1; then
+    # Require Mesa EGL even if Xvfb/ImageMagick already
+    # exist, as proprietary GPU stacks may have installed only NVIDIA vendors.
+    mesa_ready=false
+    if python3 -c 'import glob,os,sys; sys.exit(0 if any(os.access(p,os.R_OK) for p in glob.glob("/usr/share/glvnd/egl_vendor.d/*mesa*.json")) else 1) # __arena_mesa_probe__' 2>/dev/null; then mesa_ready=true; fi
+    if ! command -v Xvfb >/dev/null 2>&1 || ! command -v import >/dev/null 2>&1 || [ "$mesa_ready" = false ]; then
         printf 'Installing private GUI display tools (may request sudo)…\n'
         if command -v dnf >/dev/null 2>&1; then
-            root dnf install -y xorg-x11-server-Xvfb ImageMagick mesa-dri-drivers mesa-libGL
+            root dnf install -y xorg-x11-server-Xvfb ImageMagick mesa-dri-drivers mesa-libGL mesa-libEGL
         elif command -v apt-get >/dev/null 2>&1; then
             root apt-get update
-            root apt-get install -y xvfb imagemagick libgl1-mesa-dri libgl1
+            root apt-get install -y xvfb imagemagick libgl1-mesa-dri libgl1 libegl-mesa0 libglx-mesa0
         elif command -v pacman >/dev/null 2>&1; then
             root pacman -S --needed --noconfirm xorg-server-xvfb imagemagick mesa
         else
