@@ -10,7 +10,7 @@
 - Add fault-injection tests for the second helper download, cloudflared, HTTP
   failures, partial bodies and retry exhaustion preserving existing binaries.
 
-## Unreleased — file transfer
+## v0.5.0-rc.1 — opt-in file-transfer preview
 
 - Add session-authenticated, workspace-confined binary upload/download/list APIs,
   per-chunk and whole-file SHA-256 verification, offset replay/resume, atomic
@@ -23,7 +23,7 @@
 - Add file endpoint security/functional tests and network-drop, reset, TLS/5xx
   retry and killed-client resume tests.
 - Local 200 MiB upload/resume/download checks passed. A real HTTPS-tunnel test is
-  still required before tagging a release; this entry is deliberately unreleased.
+  still required before a stable release; this opt-in prerelease is for acceptance.
 
 ## v0.4.1
 

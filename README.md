@@ -751,3 +751,19 @@ bounds, timeout cancellation, SSH exit status/shutdown, URL parsing, tunnel
 cleanup, and (on capable hosts) actual workspace/symlink isolation. CI includes
 a dedicated Bubblewrap integration job. Contributions and security-focused
 reviews are welcome; do not publish live credentials in issues.
+
+### Opt-in file-transfer preview update
+
+The transfer build is available as `v0.5.0-rc.1` for real-tunnel acceptance.
+It is a prerelease, not the default stable release. Install/update with one command:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/brhacket/arena-jail/main/scripts/install.sh | ARENA_VERSION=v0.5.0-rc.1 sh
+```
+
+Let active transfers finish or stop them safely before restarting `jail-arena`.
+Existing running processes keep the old binary until restarted. The new session
+prompt documents `/files/*`; the installed `arena-transfer` client supports
+put/get/status. Preserve old upload parts until the new transfer is verified.
+Real-tunnel acceptance is still pending; this preview does not claim it passed.
+The ordinary installer without ARENA_VERSION continues to select stable.
