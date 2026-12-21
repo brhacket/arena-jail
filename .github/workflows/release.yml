@@ -2,6 +2,12 @@ name: Release binaries
 on:
   push:
     tags: ['v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      preview_tag:
+        description: 'Preview tag (must end in -rc.N)'
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -47,5 +53,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/* --verify-tag --generate-notes --title "$TAG"
+          TAG: ${{ inputs.preview_tag || github.ref_name }}
+          PREVIEW: ${{ github.event_name == 'workflow_dispatch' }}
+          TARGET: ${{ github.sha }}
+        run: |
+          if [ "$PREVIEW" = true ]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]] || exit 1
+            gh release create "$TAG" dist/* --target "$TARGET" --prerelease --latest=false --title "$TAG — transfer preview" --notes "Opt-in transfer preview. Local tests and CI pass; real HTTPS-tunnel acceptance remains pending. Not a stable release. Update with: curl -fsSL https://raw.githubusercontent.com/brhacket/arena-jail/main/scripts/install.sh | ARENA_VERSION=$TAG sh"
+          else
+            gh release create "$TAG" dist/* --verify-tag --generate-notes --title "$TAG"
+          fi
