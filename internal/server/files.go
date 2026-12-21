@@ -538,6 +538,14 @@ func (m *FileManager) chunk(w http.ResponseWriter, r *http.Request, u *upload) {
 		http.Error(w, "X-Chunk-Sha256 required (64 hex digits)", 400)
 		return
 	}
+	// Server.ReadTimeout also covers request bodies. Allow slow tunnel chunks
+	// a bounded two minutes without relaxing header deadlines or other routes.
+	// Unsupported controllers (e.g. test recorders) retain their existing limit.
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(2 * time.Minute)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		result = "deadline_failed"
+		http.Error(w, "cannot configure chunk read deadline", http.StatusInternalServerError)
+		return
+	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, m.cfg.MaxChunkSize))
 	count = int64(len(data))
 	if err != nil {

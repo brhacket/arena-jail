@@ -472,3 +472,47 @@ func TestFileUploadMissingParentMessage(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestFileChunkExtendsServerReadDeadline(t *testing.T) {
+	f := newFileFixture(t, DefaultFileConfig())
+	data := []byte("slow chunk")
+	id := f.init(t, "slow.bin", data)
+	srv := httptest.NewUnstartedServer(f.h)
+	srv.Config.ReadTimeout = 100 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer writer.Close()
+		if _, err := writer.Write(data[:1]); err != nil {
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+		_, _ = writer.Write(data[1:])
+	}()
+	req, err := http.NewRequest("PUT", srv.URL+"/files/upload/"+id+"?offset=0", reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ContentLength = int64(len(data))
+	req.Header.Set("Authorization", "Bearer token")
+	req.Header.Set("X-Chunk-Sha256", digest(data))
+	client := srv.Client()
+	client.Timeout = 5 * time.Second
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	<-done
+	if resp.StatusCode != 200 {
+		t.Fatalf("slow body: %d %s", resp.StatusCode, body)
+	}
+	if w := f.req("POST", "/files/upload/"+id+"/complete", nil); w.Code != 200 {
+		t.Fatalf("complete: %d %s", w.Code, w.Body.String())
+	}
+}
