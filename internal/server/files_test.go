@@ -3,10 +3,12 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -113,7 +115,7 @@ func TestFileChecksumsAndSizeLimits(t *testing.T) {
 	f := newFileFixture(t, cfg)
 	id := f.init(t, "file", []byte("good"))
 	w := f.req("PUT", "/files/upload/"+id+"?offset=0", []byte("bad"), "X-Chunk-Sha256", digest([]byte("not bad")))
-	if w.Code != 422 {
+	if w.Code != 400 {
 		t.Fatal(w.Code)
 	}
 	if w = f.chunk(id, 0, []byte("12345")); w.Code != 413 {
@@ -375,5 +377,98 @@ func TestFileManagerRestartResumesOnlySameToken(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != 404 {
 		t.Fatal("new token must not own previous upload IDs")
+	}
+}
+
+func TestFileUploadChunkBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		total, chunk int
+	}{
+		{"512KiB", 512 << 10, 256 << 10}, {"1MiB", 1 << 20, 256 << 10},
+		{"4MiB", 4 << 20, 4 << 20}, {"unaligned", 1 << 20, 262143},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFileFixture(t, DefaultFileConfig())
+			data := make([]byte, tc.total)
+			if _, err := rand.Read(data); err != nil {
+				t.Fatal(err)
+			}
+			id := f.init(t, "result", data)
+			for offset := 0; offset < len(data); offset += tc.chunk {
+				end := min(offset+tc.chunk, len(data))
+				for replay := 0; replay < 2; replay++ {
+					w := f.chunk(id, offset, data[offset:end])
+					if w.Code != 200 {
+						t.Fatalf("offset=%d replay=%d: %d %s", offset, replay, w.Code, w.Body.String())
+					}
+					var out struct {
+						Received int64 `json:"received_bytes"`
+					}
+					if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.Received != int64(end) {
+						t.Fatalf("offset=%d response=%s err=%v", offset, w.Body.String(), err)
+					}
+				}
+			}
+			if w := f.req("POST", "/files/upload/"+id+"/complete", nil); w.Code != 200 {
+				t.Fatalf("complete: %d %s", w.Code, w.Body.String())
+			}
+			got, err := os.ReadFile(filepath.Join(f.dir, "result"))
+			if err != nil || !bytes.Equal(got, data) {
+				t.Fatalf("published bytes mismatch: %v", err)
+			}
+		})
+	}
+}
+
+// Simulate a request terminated before the entire body arrives.
+type interruptedChunkBody struct{ sent bool }
+
+func (b *interruptedChunkBody) Read(p []byte) (int, error) {
+	if b.sent {
+		return 0, io.ErrUnexpectedEOF
+	}
+	b.sent = true
+	return copy(p, []byte("ab")), nil
+}
+func (*interruptedChunkBody) Close() error { return nil }
+
+func TestFileChunkReadAndChecksumFailuresWriteNothing(t *testing.T) {
+	f := newFileFixture(t, DefaultFileConfig())
+	id := f.init(t, "result", []byte("abcd"))
+	endpoint := "/files/upload/" + id + "?offset=0"
+	w := f.req("PUT", endpoint, []byte("abcd"))
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "X-Chunk-Sha256 required") {
+		t.Fatalf("missing checksum: %d %s", w.Code, w.Body.String())
+	}
+	w = f.req("PUT", endpoint, []byte("abce"), "X-Chunk-Sha256", digest([]byte("abcd")))
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "checksum mismatch") {
+		t.Fatalf("checksum: %d %s", w.Code, w.Body.String())
+	}
+	r := httptest.NewRequest("PUT", endpoint, nil)
+	r.Body = &interruptedChunkBody{}
+	r.ContentLength = 4
+	r.Header.Set("Authorization", "Bearer token")
+	r.Header.Set("X-Chunk-Sha256", digest([]byte("abcd")))
+	w = httptest.NewRecorder()
+	f.h.ServeHTTP(w, r)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "could not read complete chunk body") {
+		t.Fatalf("interruption: %d %s", w.Code, w.Body.String())
+	}
+	st, err := os.Stat(filepath.Join(f.dir, stagingDir, id+".part"))
+	if err != nil || st.Size() != 0 {
+		t.Fatalf("failed chunk wrote data: %v %v", st, err)
+	}
+	if w = f.chunk(id, 0, []byte("abcd")); w.Code != 200 {
+		t.Fatalf("recovery: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestFileUploadMissingParentMessage(t *testing.T) {
+	f := newFileFixture(t, DefaultFileConfig())
+	body, _ := json.Marshal(uploadInit{Path: ".arena-diag/test.bin", Size: 0, SHA256: digest(nil)})
+	w := f.req("POST", "/files/upload/init", body)
+	if w.Code != 400 || strings.TrimSpace(w.Body.String()) != "parent directory does not exist: .arena-diag" {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }

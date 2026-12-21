@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -176,6 +177,8 @@ func randomID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
+var errMissingParent = errors.New("parent directory does not exist")
+
 // Paths can be project-relative, /workspace/... or an absolute host path under
 // this specific root. Reject traversal before cleaning, then resolve symlinks.
 // Actual opens/renames ALSO use os.Root, so a check/use race cannot escape it.
@@ -212,6 +215,9 @@ func (m *FileManager) resolve(input string, missing bool) (string, error) {
 		}
 		parent, e := filepath.EvalSymlinks(filepath.Dir(absolute))
 		if e != nil {
+			if errors.Is(e, fs.ErrNotExist) {
+				return "", fmt.Errorf("%w: %s", errMissingParent, filepath.Dir(path))
+			}
 			return "", e
 		}
 		resolved = filepath.Join(parent, filepath.Base(absolute))
@@ -378,7 +384,11 @@ func (m *FileManager) init(w http.ResponseWriter, r *http.Request) {
 	in.SHA256 = strings.ToLower(in.SHA256)
 	dest, err := m.resolve(in.Path, true)
 	if err != nil || dest == "." {
-		http.Error(w, "invalid workspace path (parent directory must exist)", 400)
+		if errors.Is(err, errMissingParent) {
+			http.Error(w, err.Error(), 400)
+		} else {
+			http.Error(w, "invalid workspace path", 400)
+		}
 		return
 	}
 	key := r.Header.Get("Idempotency-Key")
@@ -532,17 +542,20 @@ func (m *FileManager) chunk(w http.ResponseWriter, r *http.Request, u *upload) {
 	count = int64(len(data))
 	if err != nil {
 		var large *http.MaxBytesError
-		code := 400
 		if errors.As(err, &large) {
-			code = 413
+			result = "chunk_too_large"
+			http.Error(w, "chunk exceeds configured maximum size", 413)
+		} else {
+			result = "body_read_failed"
+			// Do not echo transport errors: they may include untrusted details.
+			http.Error(w, "could not read complete chunk body; query upload status before retrying", 400)
 		}
-		http.Error(w, "invalid or oversized chunk", code)
 		return
 	}
 	sum := sha256.Sum256(data)
 	if !strings.EqualFold(hex.EncodeToString(sum[:]), digest) {
 		result = "checksum_mismatch"
-		http.Error(w, "chunk checksum mismatch", 422)
+		http.Error(w, "chunk checksum mismatch", 400)
 		return
 	}
 	f, err := regularOpen(m.stage, u.ID+".part", os.O_RDWR)
