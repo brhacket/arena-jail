@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — file transfer
+
+- Add session-authenticated, workspace-confined binary upload/download/list APIs,
+  per-chunk and whole-file SHA-256 verification, offset replay/resume, atomic
+  publication, configurable size/open-upload/TTL limits, startup/periodic expiry
+  and token-free audit logging. Keep the exec JSON limit separate.
+- Add stdlib-only `arena-transfer` put/get/status client with sequential chunks,
+  atomic token-free checkpoints, retries/backoff and final checksum validation.
+- Package/install the client, document APIs and retain older release compatibility.
+- Require Go 1.25 for root-confined rename/link operations.
+- Add file endpoint security/functional tests and network-drop, reset, TLS/5xx
+  retry and killed-client resume tests.
+- Local 200 MiB upload/resume/download checks passed. A real HTTPS-tunnel test is
+  still required before tagging a release; this entry is deliberately unreleased.
+
 ## v0.4.1
 
 - Pin the private Xvfb server and app to the system Mesa EGL manifest and Mesa

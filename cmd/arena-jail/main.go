@@ -51,6 +51,10 @@ func run() error {
 	network := flag.Bool("allow-network", false, "allow sandbox commands to access the host network (including localhost)")
 	insecure := flag.Bool("allow-insecure-tunnel", false, "allow plaintext bore tunnel (exposes credentials and commands)")
 	guiEnabled := flag.Bool("gui", false, "enable isolated Xvfb apps and screenshot API (no host desktop access)")
+	maxUpload := flag.Int64("max-upload-size", server.DefaultMaxUploadSize, "maximum transferred file size in bytes")
+	maxChunk := flag.Int64("max-chunk-size", server.DefaultMaxChunkSize, "upload chunk limit in bytes (at most 4 MiB)")
+	uploadTTL := flag.Duration("upload-ttl", server.DefaultUploadTTL, "idle upload lifetime")
+	maxUploads := flag.Int("max-open-uploads", 8, "maximum simultaneous open uploads per session token")
 	noClipboard := flag.Bool("no-clipboard", false, "do not copy the agent prompt to the clipboard")
 	flag.Parse()
 	if runtime.GOOS != "linux" {
@@ -127,7 +131,17 @@ func run() error {
 		}
 		defer guiManager.Close()
 	}
-	httpServer := &http.Server{Handler: server.NewHTTPHandler(ctx, r, token, guiManager), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 310 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
+	fileConfig := server.DefaultFileConfig()
+	fileConfig.MaxUploadSize = *maxUpload
+	fileConfig.MaxChunkSize = *maxChunk
+	fileConfig.UploadTTL = *uploadTTL
+	fileConfig.MaxOpenUploads = *maxUploads
+	fileManager, err := server.NewFileManager(ctx, r.Dir, token, fileConfig)
+	if err != nil {
+		return err
+	}
+	defer fileManager.Close()
+	httpServer := &http.Server{Handler: server.NewHTTPHandlerWithFiles(ctx, r, token, fileManager, guiManager), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 310 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
 	errs := make(chan error, 2)
 	go func() {
 		if e := httpServer.Serve(httpLn); e != nil && !errors.Is(e, http.ErrServerClosed) {
@@ -203,7 +217,7 @@ func run() error {
 	if *mode == "bore" {
 		fmt.Println("WARNING: PLAINTEXT TCP tunnel — not HTTPS. Do not use on untrusted networks.")
 	}
-	text := prompt.Generate(url, token, workspace)
+	text := prompt.Generate(url, token, workspace) + "\n\n" + prompt.FileInstructions(url, *maxUpload, *maxChunk)
 	if *guiEnabled {
 		fmt.Println("GUI: isolated virtual display enabled; screenshots only, NO host desktop/input access.")
 		text += "\n\n" + prompt.GUIInstructions(url)

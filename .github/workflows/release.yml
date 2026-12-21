@@ -20,13 +20,14 @@ jobs:
           mkdir -p dist
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags='-s -w' -o dist/arena-jail ./cmd/arena-jail
-            tar -czf "dist/arena-jail_linux_${arch}.tar.gz" -C dist arena-jail -C "$GITHUB_WORKSPACE" LICENSE README.md CHANGELOG.md scripts/connect.sh scripts/check-connection.py
+            tar -czf "dist/arena-jail_linux_${arch}.tar.gz" -C dist arena-jail -C "$GITHUB_WORKSPACE" LICENSE README.md CHANGELOG.md scripts/connect.sh scripts/check-connection.py scripts/arena-transfer.py
             rm dist/arena-jail
           done
           cp scripts/install.sh dist/install.sh
           cp scripts/connect.sh dist/arena-connect.sh
           cp scripts/connect.sh dist/jail-arena.sh
           cp scripts/check-connection.py dist/arena-check-connection.py
+          cp scripts/arena-transfer.py dist/arena-transfer.py
           (cd dist && sha256sum arena-jail_linux_*.tar.gz *.sh *.py > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:

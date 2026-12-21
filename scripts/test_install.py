@@ -117,6 +117,22 @@ shutil.copyfile(source,args[args.index('-o')+1])
         for name in ('arena-connect', 'arena-check-connection', 'jail-arena'):
             self.assertTrue(os.access(self.dest / name, os.X_OK))
 
+    def test_transfer_client_is_installed_only_after_checksum_verification(self):
+        (self.fixtures/'release.json').write_text(json.dumps({'tag_name':'v0.5.0'}))
+        with (self.fixtures/'SHA256SUMS').open('a') as sums:
+            for name in ('arena-connect.sh','arena-check-connection.py','arena-transfer.py'):
+                data=b'#!/usr/bin/env python3\n'
+                (self.fixtures/name).write_bytes(data)
+                sums.write(hashlib.sha256(data).hexdigest()+'  '+name+'\n')
+        result=self.run_installer()
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertTrue(os.access(self.dest/'arena-transfer',os.X_OK))
+        (self.dest/'arena-transfer').unlink()
+        (self.fixtures/'arena-transfer.py').write_text('tampered')
+        result=self.run_installer()
+        self.assertNotEqual(result.returncode,0)
+        self.assertFalse((self.dest/'arena-transfer').exists())
+
     def test_script_checksum_mismatch_prevents_install(self):
         (self.fixtures / 'release.json').write_text(json.dumps({'tag_name': 'v0.2.0'}))
         (self.fixtures / 'arena-connect.sh').write_text('tampered')

@@ -80,6 +80,13 @@ if [ "$version" != v0.1.0 ]; then
     done
     with_scripts=true
 fi
+# Old releases have no transfer client; never fetch an unverified script.
+with_transfer=false
+if grep -q '  arena-transfer.py$' "$tmp/SHA256SUMS"; then
+    fetch "$base/arena-transfer.py" "$tmp/arena-transfer.py"
+    verify arena-transfer.py
+    with_transfer=true
+fi
 # Extract only the expected executable, not arbitrary paths from the archive.
 tar -xzf "$tmp/$asset" -C "$tmp" arena-jail
 [ -f "$tmp/arena-jail" ] && [ ! -L "$tmp/arena-jail" ] || fail 'Invalid release archive.'
@@ -117,6 +124,7 @@ if { [ -d "$bindir" ] && [ -w "$bindir" ]; } || { [ ! -e "$bindir" ] && [ -w "$(
         install -m 0755 "$tmp/arena-connect.sh" "$bindir/jail-arena"
         install -m 0755 "$tmp/arena-check-connection.py" "$bindir/arena-check-connection"
     fi
+    if [ "$with_transfer" = true ]; then install -m 0755 "$tmp/arena-transfer.py" "$bindir/arena-transfer"; fi
     if [ "$cloud_install" = true ]; then install -m 0755 "$tmp/cloudflared" "$bindir/cloudflared"; fi
 else
     as_root install -d "$bindir"
@@ -126,6 +134,7 @@ else
         as_root install -m 0755 "$tmp/arena-connect.sh" "$bindir/jail-arena"
         as_root install -m 0755 "$tmp/arena-check-connection.py" "$bindir/arena-check-connection"
     fi
+    if [ "$with_transfer" = true ]; then as_root install -m 0755 "$tmp/arena-transfer.py" "$bindir/arena-transfer"; fi
     if [ "$cloud_install" = true ]; then as_root install -m 0755 "$tmp/cloudflared" "$bindir/cloudflared"; fi
 fi
 printf '\nInstalled arena-jail %s. No repository checkout or Go compiler needed.\n' "$version"

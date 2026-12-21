@@ -4,3 +4,7 @@
 coverage.out
 
 __pycache__/
+
+.arena-uploads/
+.arena-transfer-state.json
+.*.arena-*.part

@@ -82,7 +82,7 @@ Existing cloudflared installations are reused, not updated.
 
 ### Build from source (developers only)
 
-Requires Linux, Go **1.24+**, Git and Make. Install Bubblewrap with
+Requires Linux, Go **1.25+**, Git and Make. Install Bubblewrap with
 `sudo dnf install bubblewrap`, `sudo apt install bubblewrap`, or
 `sudo pacman -S bubblewrap`. Install cloudflared separately for public HTTPS.
 
@@ -93,6 +93,145 @@ make install                 # defaults to ~/.local/bin
 export PATH="$HOME/.local/bin:$PATH"
 arena-jail --dir /path/to/project
 ```
+
+## File transfer (next version / unreleased)
+
+Large files use raw binary HTTP, **not** base64 or shell stdout. The next release
+installs the stdlib-only `arena-transfer` client alongside the other commands
+(Python 3.8+; no pip dependencies). It is also `scripts/arena-transfer.py` in this
+checkout. Start the jail normally; file routes share its listener, bind address,
+HTTPS proxy and bearer authentication. Existing releases do not have these APIs.
+
+Set the endpoint on the client machine. Supply the token with `ARENA_TOKEN` via
+your secret-input mechanism, or leave it unset to get a hidden interactive prompt.
+Never put it in command-line arguments or URLs. The following examples assume
+`ARENA_URL` and the session token have been configured:
+
+```sh
+export ARENA_URL='https://YOUR-ENDPOINT'
+arena-transfer put ./assets.zip /workspace/assets.zip
+arena-transfer get /workspace/render.png ./render.png
+arena-transfer status ./assets.zip
+```
+
+For the checked-out script, use `python3 scripts/arena-transfer.py` in place of
+`arena-transfer`. Arguments before the subcommand can tune behavior:
+
+```sh
+arena-transfer --chunk-size 1048576 --retries 8 --timeout 60 put ./assets.zip assets.zip
+arena-transfer --overwrite get assets.zip ./replacement.zip
+```
+
+Uploads are sequential (one request at a time), default to **1 MiB** chunks and
+are limited to **4 MiB** per chunk. Smaller chunks help slow tunnels because the
+HTTP server has a read deadline. Network resets, TLS failures, HTTP 5xx/408/429
+are retried with exponential backoff (1, 2, 4, … seconds, capped at 60); TLS
+verification is never disabled and redirects are refused. Other 4xx conflicts
+are reported rather than blindly retried. Destinations must have an existing
+parent directory. Replacing files requires explicit `--overwrite`.
+
+The client writes `.arena-transfer-state.json` **beside the local file**, using
+atomic mode-0600 checkpoints without the token. Rerun the same command after
+Ctrl+C or killing the client: upload status comes from the server, so accepted
+chunks whose reply was lost are not resent. Download partials have generated
+`.NAME.arena-ID.part` names next to the destination; final files are published
+only after checksum verification. SHA-256 is verified for local content, upload
+chunks, the completed server file and the final download. `status [LOCAL]`
+shows saved transfers and queries known upload IDs; without LOCAL it uses the
+current directory's state file. Use **one client per local directory at a time**
+to avoid concurrent writers replacing the shared checkpoint. Do not edit the
+server's reserved staging directory or a source file during a transfer.
+
+### File API
+
+All endpoints use `Authorization: Bearer …`, with no cookie or query-token auth.
+Paths may be project-relative, `/workspace/...`, or absolute host paths under
+the selected project root. `..` components, reserved `.arena-uploads` paths,
+outside absolute paths and escaping symlinks are rejected. In-root symlinks are
+resolved; a dangling destination symlink is rejected. Go 1.25 `os.Root` also
+confines actual opens/links/renames against path-check/use races.
+
+| Endpoint | Body / response |
+| --- | --- |
+| `POST /files/upload/init` | JSON `{path,size,sha256,overwrite}` → `{upload_id}`; creates a private `.part` |
+| `PUT /files/upload/{id}?offset=N` | Raw bytes with `X-Chunk-Sha256`; returns `{received_bytes}` |
+| `GET /files/upload/{id}` | `{received_bytes}` for resume |
+| `POST /files/upload/{id}/complete` | Verify size/hash and atomically publish; 409 keeps staging on mismatch/conflict |
+| `DELETE /files/upload/{id}` | Abort and remove staging; HTTP 204 |
+| `GET /files/download?path=...&offset=...&length=...` | Raw bytes, `X-Total-Size` and whole-file `X-File-Sha256` headers |
+| `GET /files/list?path=...` | JSON entries: `name`, `size`, RFC3339 `mtime`, `directory` (up to 10,000 entries) |
+
+Chunk replay is idempotent when overlapping bytes match; gaps or conflicting
+bytes return 409 with the current `received_bytes`. Chunk hash mismatch returns
+422; size limits return 413; the open-upload cap returns 429. Init optionally
+accepts a 32-hex `Idempotency-Key` (the client uses it) so a lost init reply does
+not leak another staging file. Successful complete retries are recognized for
+this session with a bounded in-memory completion cache. If the session restarts,
+the client can still recognize an already-published file by its checksum.
+
+Download offset defaults to 0; omitted length streams the remaining file,
+including the whole file if both are omitted. `length=0` fetches checksum/size
+headers only. The client uses bounded ranges, not one giant tunnel request.
+Whole-file digests are cached against device/inode/size/mtime/ctime to avoid
+rehashing a 2 GiB file per range. Files must remain unchanged during download;
+the final client checksum detects corruption or concurrent edits. Symlink,
+FIFO/device and out-of-root accesses are not used to read host files.
+
+### Limits and lifecycle
+
+These flags work with both `arena-jail` and the `jail-arena` launcher:
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--max-upload-size` | `2147483648` | Max transferred file size, bytes (2 GiB) |
+| `--max-chunk-size` | `4194304` | Upload request cap, bytes; configurable from 1 byte to 4 MiB |
+| `--max-open-uploads` | `8` | Maximum open uploads per session token |
+| `--upload-ttl` | `24h` | Idle upload expiration (Go duration syntax) |
+
+`/exec` keeps its separate 64 KiB JSON limit. Staging data and private metadata
+live **inside the workspace** at `.arena-uploads/`; they are not published to the
+requested target until completion. Atomic publication requires the same
+filesystem (no copy-and-delete fallback across submounts). No-overwrite uses an
+atomic hard link; explicit overwrite uses atomic rename. Files are published
+mode 0600; executable permissions can be set explicitly through `/exec` if needed.
+Successful transfers leave no staging files, although the empty reserved
+directory remains. Aborted transfers delete their part/metadata. Expired data
+and orphaned generated staging files are cleaned at startup and periodically.
+
+Resuming an active upload needs the **same running session/token**. Credentials
+rotate on server restart: old-token IDs cannot be accessed with a new token;
+their incomplete staging data expires by TTL. Confirmed progress refreshes TTL
+(status queries do too). Staging is not a backup or a disk quota: several
+uploads can consume more than one file limit, and callers with shell access can
+modify workspace files directly. Do not run multiple servers against the same
+workspace or manually change staging files/permissions while uploading.
+
+Authorized init/chunk/complete/abort/download operations are audited to stderr
+with quoted paths, byte counts and results, never the bearer. Add the following
+to project ignores so temporary transfer data is not committed:
+
+```gitignore
+.arena-uploads/
+.arena-transfer-state.json
+.*.arena-*.part
+```
+
+### Release acceptance gate
+
+Do **not tag** this feature until a maintainer has confirmed the 200 MiB transfer
+and kill-at-50% resume through a **real HTTPS tunnel**, in addition to checksums,
+outside-path refusal, empty staging after success, `make test` and green CI.
+Local validation completed those functional checks with localhost HTTP (not a
+public-tunnel substitute): 209,715,200 bytes; killed at 104,857,600 confirmed
+bytes; server had accepted 105,906,176 bytes; resumed at 105,906,176 without
+resending the first half; upload/download SHA-256 matched and staging was empty.
+Real public-tunnel acceptance is still pending because the development sandbox
+has a restricted outbound allowlist. No release has been tagged for this work.
+CI attaches an **untagged Linux AMD64 preview archive** (`arena-jail-transfer-preview-linux-amd64`)
+to the PR's workflow run so a maintainer can test through their actual tunnel
+without a Go compiler. It includes the binary, launcher, transfer client, license
+and README; extracting it preserves executable modes. This is a preview, not a
+published release or a replacement for the required tunnel acceptance.
 
 ## Graphical apps and screenshots (v0.4.0+)
 
