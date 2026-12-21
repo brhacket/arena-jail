@@ -49,6 +49,15 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func NewHTTPHandler(parent context.Context, r *sandbox.Runner, token string, gui ...*GUIManager) http.Handler {
+	return newHTTPHandler(parent, r, token, nil, gui...)
+}
+
+// NewHTTPHandlerWithFiles installs file routes under the same auth middleware
+// and listener as exec/GUI. The caller owns and closes the FileManager.
+func NewHTTPHandlerWithFiles(parent context.Context, r *sandbox.Runner, token string, files *FileManager, gui ...*GUIManager) http.Handler {
+	return newHTTPHandler(parent, r, token, files, gui...)
+}
+func newHTTPHandler(parent context.Context, r *sandbox.Runner, token string, files *FileManager, gui ...*GUIManager) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/exec", func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodPost {
@@ -86,6 +95,9 @@ func NewHTTPHandler(parent context.Context, r *sandbox.Runner, token string, gui
 		}
 		_ = json.NewEncoder(w).Encode(ExecResponse{stdout.b.String(), stderr.b.String(), code, stdout.truncated || stderr.truncated})
 	})
+	if files != nil {
+		files.register(mux)
+	}
 	if len(gui) > 0 && gui[0] != nil {
 		registerGUI(mux, gui[0])
 	}

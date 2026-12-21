@@ -78,3 +78,22 @@ Use app scripts/CLI flags to automate actions; there are NO input-control APIs.
 GUI networking is always disabled, even if ordinary command networking is on.
 Screenshots may contain project secrets; keep them out of commits and logs.`, strings.TrimRight(url, "/"))
 }
+
+func FileInstructions(url string, maxSize, maxChunk int64) string {
+	return fmt.Sprintf(`BINARY FILE TRANSFER
+Files are scoped to the same /workspace directory. Prefer the stdlib-only
+arena-transfer client (ARENA_URL and ARENA_TOKEN environment/hidden prompt)
+for large files instead of base64 or /exec output.
+API origin: %s (same bearer for every request)
+POST /files/upload/init: {path,size,sha256,overwrite} -> upload_id.
+PUT /files/upload/ID?offset=N: raw bytes + X-Chunk-Sha256 (hex SHA-256).
+GET /files/upload/ID: received_bytes (resume from the server's offset).
+POST /files/upload/ID/complete: verify and atomically publish.
+DELETE /files/upload/ID: abort and remove staging.
+GET /files/download?path=...&offset=...&length=...: raw bytes;
+X-Total-Size and X-File-Sha256 describe the whole file.
+GET /files/list?path=...: names, sizes, modification times.
+Maximum file size: %d bytes; maximum upload chunk: %d bytes.
+Use explicit overwrite=true only with permission to replace a file.
+Never include the bearer token in URLs, transfer state, commits or logs.`, strings.TrimRight(url, "/"), maxSize, maxChunk)
+}
