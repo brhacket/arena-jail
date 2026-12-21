@@ -24,7 +24,41 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
-fetch() { curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 180 --proto '=https' --proto-redir '=https' "$1" -o "$2"; }
+# Retry the asset requests, not just the outer curl that fetches this script.
+# Implement this explicitly so it also works with curl versions that do not
+# support --retry-all-errors. A fresh partial file prevents appending corrupt
+# bytes after a reset. No executable is installed until all verification passes.
+fetch() {
+    fetch_attempt=1
+    fetch_delay=2
+    fetch_name=${1##*/}
+    while :; do
+        printf 'Downloading %s (attempt %s/6)…\n' "$fetch_name" "$fetch_attempt" >&2
+        rm -f "$2.download"
+        if fetch_http=$(curl --fail --silent --show-error --location --connect-timeout 15 --max-time 180 --proto '=https' --proto-redir '=https' --write-out '%{http_code}' "$1" -o "$2.download"); then
+            if mv -f "$2.download" "$2"; then return 0; fi
+            rm -f "$2.download"
+            return 1
+        else
+            fetch_status=$?
+        fi
+        rm -f "$2.download"
+        fetch_retry=false
+        case "$fetch_status" in
+            # DNS/connect/timeout, incomplete body, SSL/TLS and HTTP2/3 resets.
+            5|6|7|16|18|28|35|52|55|56|60|92|95|96) fetch_retry=true ;;
+            22) case "$fetch_http" in 408|429|5??) fetch_retry=true ;; esac ;;
+        esac
+        if [ "$fetch_retry" != true ] || [ "$fetch_attempt" -ge 6 ]; then
+            printf 'Download failed: %s (curl %s, HTTP %s). Existing arena-jail executables were not replaced.\n' "$fetch_name" "$fetch_status" "${fetch_http:-unknown}" >&2
+            return "$fetch_status"
+        fi
+        printf 'Connection interrupted for %s (curl %s, HTTP %s); retrying in %ss…\n' "$fetch_name" "$fetch_status" "${fetch_http:-unknown}" "$fetch_delay" >&2
+        sleep "$fetch_delay"
+        fetch_attempt=$((fetch_attempt + 1))
+        fetch_delay=$((fetch_delay * 2))
+    done
+}
 as_root() {
     if [ "$(id -u)" -eq 0 ]; then "$@"; else
         command -v sudo >/dev/null 2>&1 || fail 'sudo is required to install dependencies/system binaries.'

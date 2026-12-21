@@ -708,6 +708,17 @@ agent networks. Use Cloudflare for the requested public HTTPS/443 workflow.
 
 ## Troubleshooting
 
+* **Installer `curl: (35)` or `(56)` reset after a checksum succeeds:** that is
+  an internal asset request, not the outer command fetching the installer. The
+  current main installer retries transient internal downloads up to six attempts
+  (2/4/8/16/32-second delays), printing the asset filename and attempt. It restarts
+  incomplete downloads cleanly; TLS verification, HTTPS-only redirects and every
+  checksum check remain enabled. Re-run the same one-command installer; flags
+  on the outer curl alone cannot fix failures inside an older installer. HTTP
+  404 fails fast rather than being retried. If all attempts fail, existing
+  arena-jail executables are not replaced; report the final asset name/error.
+
+
 * **Bubblewrap preflight fails:** check that your kernel and distro policy allow
   unprivileged user namespaces; Ubuntu/AppArmor or a containing container may
   restrict them. Ask your administrator for a supported Bubblewrap profile;

@@ -1,5 +1,15 @@
 # Changelog
 
+## Installer reliability (main script; no new binary tag)
+
+- Retry internal asset/metadata downloads after TLS errors, resets, incomplete
+  responses, HTTP 408/429 and 5xx; the outer curl retry flags do not cover them.
+- Retry up to six attempts with backoff and clear filename/attempt diagnostics,
+  restart each partial download cleanly, fail fast on 404, and keep mandatory
+  checksum validation before replacing any installed executable.
+- Add fault-injection tests for the second helper download, cloudflared, HTTP
+  failures, partial bodies and retry exhaustion preserving existing binaries.
+
 ## Unreleased — file transfer
 
 - Add session-authenticated, workspace-confined binary upload/download/list APIs,
