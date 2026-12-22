@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.5.0-rc.4 — bounded transfer recovery
+
+- Mark interrupted chunk-body reads with a machine-readable error code. The
+  stock client retries only that specific 400, never arbitrary validation errors.
+- Recover from forward offset conflicts by querying server status; stop on
+  nonadvancing conflicts, retaining the checkpoint and staging.
+- Increase client timeout to 150 seconds, above the server chunk deadline.
+- Test bounded recovery, committed-offset recovery and checkpoint retention.
+- TLS handshake failures remain subject to bounded retries; no TLS verification
+  is disabled. Real-tunnel validation remains outstanding.
+
+
 ## Installer reliability (main script; no new binary tag)
 
 - Retry internal asset/metadata downloads after TLS errors, resets, incomplete

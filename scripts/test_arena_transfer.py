@@ -223,6 +223,55 @@ class TransferTests(unittest.TestCase):
         with patch.object(self.client.opener, 'open', side_effect=[ConnectionResetError(), urllib.error.URLError(ssl.SSLError('TLS failure')), real(urllib.request.Request(self.url+'/files/download?path=file&length=0', headers={'Authorization':'Bearer test-token'}))]), patch.object(transfer.time, 'sleep'):
             self.assertEqual(self.client.metadata('file')[0], 5)
 
+    def test_only_explicit_incomplete_body_errors_are_retried(self):
+        self.state.files['file'] = b'hello'
+        for marker, expected in [('chunk_body_incomplete', 2), ('', 1)]:
+            with self.subTest(marker=marker):
+                headers = {'X-Arena-Error': marker}
+                error = urllib.error.HTTPError(self.url, 400, 'bad request', headers, io.BytesIO(b'incomplete'))
+                with patch.object(self.client.opener, 'open', side_effect=[error, transfer.TransferError('retry reached')]) as opened, patch.object(transfer.time, 'sleep'):
+                    with self.assertRaises(transfer.TransferError):
+                        self.client.request('PUT', '/files/upload/' + 'a'*32 + '?offset=0', b'hello')
+                    self.assertEqual(opened.call_count, expected)
+
+    def test_conflict_queries_committed_offset_and_finishes(self):
+        real = self.client.request
+        injected = False
+        def request(method, path, *args, **kwargs):
+            nonlocal injected
+            result = real(method, path, *args, **kwargs)
+            if method == 'PUT' and not injected:
+                injected = True
+                raise transfer.HTTPFailure(409)
+            return result
+        with patch.object(self.client, 'request', side_effect=request), contextlib.redirect_stdout(io.StringIO()):
+            transfer.put(self.client, str(self.source), 'file')
+        self.assertTrue(injected)
+        self.assertEqual(self.state.files['file'], self.source.read_bytes())
+
+    def test_nonadvancing_conflict_stops_and_retains_checkpoint(self):
+        real = self.client.request
+        def request(method, path, *args, **kwargs):
+            if method == 'PUT':
+                raise transfer.HTTPFailure(409)
+            return real(method, path, *args, **kwargs)
+        with patch.object(self.client, 'request', side_effect=request), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(transfer.TransferError, 'offset conflict'):
+                transfer.put(self.client, str(self.source), 'file')
+        self.assertTrue((self.source.parent / transfer.STATE_NAME).exists())
+        self.assertEqual(len(self.state.uploads), 1)
+        self.assertEqual(bytes(next(iter(self.state.uploads.values()))['data']), b'')
+
+    def test_incomplete_body_retries_are_bounded(self):
+        def fail(*args, **kwargs):
+            raise urllib.error.HTTPError(self.url, 400, 'bad request',
+                                         {'X-Arena-Error': 'chunk_body_incomplete'}, io.BytesIO())
+        self.client.retries = 2
+        with patch.object(self.client.opener, 'open', side_effect=fail) as opened, patch.object(transfer.time, 'sleep'):
+            with self.assertRaisesRegex(transfer.TransferError, 'after retries'):
+                self.client.request('PUT', '/files/upload/' + 'a'*32 + '?offset=0', b'hello')
+        self.assertEqual(opened.call_count, 3)
+
     def test_auth_not_retried_redirect_not_followed_and_token_not_saved(self):
         bad = transfer.Client(self.url, 'wrong', backoff=0)
         with patch.object(transfer.time, 'sleep') as sleep, self.assertRaises(transfer.HTTPFailure):

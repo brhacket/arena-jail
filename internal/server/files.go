@@ -555,6 +555,7 @@ func (m *FileManager) chunk(w http.ResponseWriter, r *http.Request, u *upload) {
 			http.Error(w, "chunk exceeds configured maximum size", 413)
 		} else {
 			result = "body_read_failed"
+			w.Header().Set("X-Arena-Error", "chunk_body_incomplete")
 			// Do not echo transport errors: they may include untrusted details.
 			http.Error(w, "could not read complete chunk body; query upload status before retrying", 400)
 		}

@@ -43,7 +43,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Client:
-    def __init__(self, url, token, chunk_size=1024 * 1024, retries=8, backoff=1, timeout=60):
+    def __init__(self, url, token, chunk_size=1024 * 1024, retries=8, backoff=1, timeout=150):
         try:
             u = urllib.parse.urlsplit(url)
             _ = u.port
@@ -75,8 +75,14 @@ class Client:
                     return data, {k.lower(): v for k, v in response.headers.items()}
             except urllib.error.HTTPError as exc:
                 code = exc.code
+                # Only this machine-readable server error is safe to replay:
+                # the handler has not written any bytes. Never retry arbitrary
+                # 400s (checksum/path/validation) or authentication failures.
+                incomplete_chunk = (method == 'PUT' and path.startswith('/files/upload/')
+                                    and code == 400
+                                    and exc.headers.get('X-Arena-Error') == 'chunk_body_incomplete')
                 exc.close()
-                if code not in (408, 429) and not 500 <= code < 600:
+                if not incomplete_chunk and code not in (408, 429) and not 500 <= code < 600:
                     raise HTTPFailure(code) from None
             except (urllib.error.URLError, OSError, ssl.SSLError, http.client.HTTPException):
                 pass  # Includes resets, EOF, timeouts and TLS errors; never disable TLS validation.
@@ -226,9 +232,21 @@ def put(client, raw_local, remote, overwrite=False):
             chunk = source.read(min(client.chunk_size, size - received))
             if not chunk:
                 raise TransferError('Local file changed during upload')
-            body, _ = client.request('PUT', path + '?offset=' + str(received), chunk,
-                                     {'X-Chunk-Sha256': hashlib.sha256(chunk).hexdigest(),
-                                      'Content-Type': 'application/octet-stream'})
+            try:
+                body, _ = client.request('PUT', path + '?offset=' + str(received), chunk,
+                                         {'X-Chunk-Sha256': hashlib.sha256(chunk).hexdigest(),
+                                          'Content-Type': 'application/octet-stream'})
+            except HTTPFailure as exc:
+                if exc.status != 409:
+                    raise
+                # A committed request may have lost its acknowledgement. Only
+                # accept a verified forward offset; never spin on a conflict.
+                offset = client.json('GET', path)['received_bytes']
+                if type(offset) is not int or not received < offset <= size:
+                    raise TransferError('Upload offset conflict; staging retained. Stop other writers and rerun.') from None
+                received = record['received'] = offset
+                state.save()
+                continue
             offset = json.loads(body)['received_bytes']
             if not isinstance(offset, int) or not received + len(chunk) <= offset <= size:
                 raise TransferError('Invalid acknowledged offset')
@@ -346,7 +364,7 @@ def main():
     parser.add_argument('--chunk-size', type=int, default=1024 * 1024, help='bytes, default 1 MiB, maximum 4 MiB')
     parser.add_argument('--retries', type=int, default=8)
     parser.add_argument('--backoff', type=float, default=1, help='initial retry delay in seconds; exponential, capped at 60')
-    parser.add_argument('--timeout', type=float, default=60)
+    parser.add_argument('--timeout', type=float, default=150)
     parser.add_argument('--overwrite', action='store_true', help='explicitly permit replacing the destination')
     sub = parser.add_subparsers(dest='command', required=True)
     p = sub.add_parser('put'); p.add_argument('local'); p.add_argument('remote')

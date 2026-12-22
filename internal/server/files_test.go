@@ -452,7 +452,7 @@ func TestFileChunkReadAndChecksumFailuresWriteNothing(t *testing.T) {
 	r.Header.Set("X-Chunk-Sha256", digest([]byte("abcd")))
 	w = httptest.NewRecorder()
 	f.h.ServeHTTP(w, r)
-	if w.Code != 400 || !strings.Contains(w.Body.String(), "could not read complete chunk body") {
+	if w.Code != 400 || w.Header().Get("X-Arena-Error") != "chunk_body_incomplete" || !strings.Contains(w.Body.String(), "could not read complete chunk body") {
 		t.Fatalf("interruption: %d %s", w.Code, w.Body.String())
 	}
 	st, err := os.Stat(filepath.Join(f.dir, stagingDir, id+".part"))
