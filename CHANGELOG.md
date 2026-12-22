@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.0-rc.5 — optional launcher networking
+
+- Forward explicit --allow-network through jail-arena to all tunnel modes and
+  optional account re-execution. Keep networking disabled by default.
+- Preserve Tailscale Funnel; document host localhost/LAN exposure and unchanged
+  GUI network isolation. Add launcher forwarding/default-off regression tests.
+
+
 ## v0.5.0-rc.4 — bounded transfer recovery
 
 - Mark interrupted chunk-body reads with a machine-readable error code. The

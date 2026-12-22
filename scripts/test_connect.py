@@ -99,8 +99,8 @@ http.server.HTTPServer(('127.0.0.1',port),Handler).serve_forever()
                         os.killpg(process.pid, signal.SIGKILL)
                         process.communicate()
 
-    def run_session(self, mode=None):
-        process = subprocess.Popen(self.command(mode), env=self.env, stdout=subprocess.PIPE,
+    def run_session(self, mode=None, extra=None):
+        process = subprocess.Popen(self.command(mode)+(extra or []), env=self.env, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, start_new_session=True)
         try:
             deadline = time.monotonic()+10
@@ -195,11 +195,27 @@ os.execv(sys.executable,[sys.executable]+sys.argv[1:])
         self.script('Xvfb','#!/bin/sh\nexit 0\n')
         self.script('import','#!/bin/sh\nexit 0\n')
         self.script('arena-jail', '#!/bin/sh\nif [ "$1" = "--help" ]; then echo "--gui --public-url"; exit 0; fi\nprintf "%s\\n" "$@" > "$TEST_ROOT/args"\n')
-        result=subprocess.run(self.command('auto')+['--gui'],env=self.env,capture_output=True,timeout=5)
+        result=subprocess.run(self.command('auto')+['--gui', '--allow-network'],env=self.env,capture_output=True,timeout=5)
         self.assertEqual(result.returncode,0,result.stderr)
         args=(self.root/'args').read_text()
         self.assertIn('--gui',args)
+        self.assertIn('--allow-network',args)
         self.assertNotIn('HOST_DISPLAY',args)
+
+    def test_network_flag_forwarded_to_funnel_and_default_off(self):
+        self.run_session('funnel', ['--allow-network'])
+        self.assertIn('--allow-network', (self.root/'args').read_text().split())
+        (self.root/'mode').unlink()
+        self.run_session('funnel')
+        self.assertNotIn('--allow-network', (self.root/'args').read_text().split())
+
+    def test_network_flag_forwarded_for_direct_modes(self):
+        self.script('arena-jail', '#!/bin/sh\nprintf "%s\\n" "$@" > "$TEST_ROOT/args"\n')
+        for mode in ('local', 'cloudflared'):
+            with self.subTest(mode=mode):
+                result = subprocess.run(self.command(mode)+['--allow-network'], env=self.env, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('--allow-network', (self.root/'args').read_text().split())
 
     def test_account_creation_requires_explicit_account(self):
         result = subprocess.run(self.command()+['--create-user'], env=self.env,

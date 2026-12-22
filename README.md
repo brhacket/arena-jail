@@ -767,3 +767,18 @@ prompt documents `/files/*`; the installed `arena-transfer` client supports
 put/get/status. Preserve old upload parts until the new transfer is verified.
 Real-tunnel acceptance is still pending; this preview does not claim it passed.
 The ordinary installer without ARENA_VERSION continues to select stable.
+
+### Enable dependency downloads (opt-in)
+
+With v0.5.0-rc.5 or later, keep your existing Tailscale Funnel setup:
+
+```sh
+jail-arena --gui --mode funnel --allow-network --dir /path/to/project
+```
+
+`--allow-network` lets `/exec` commands use the PC's host network, including
+localhost and LAN services, not just public internet. Downloads run directly on
+that PC rather than carrying bulk data through Funnel. No bandwidth cap is
+added, but actual speeds depend on the network and source. Filesystem isolation,
+authentication and GUI network isolation remain unchanged. Networking stays off
+by default; use project-local dependency installs rather than sudo/system changes.

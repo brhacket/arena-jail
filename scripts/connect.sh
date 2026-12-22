@@ -15,6 +15,7 @@ create=false
 install_ts=false
 gui=false
 gui_arg=
+network_arg=
 port=2222
 max_upload=2147483648
 max_chunk=4194304
@@ -26,10 +27,11 @@ while [ "$#" -gt 0 ]; do
             [ "$#" -ge 2 ] || fail "$1 needs a value"
             case "$1" in --mode) mode=$2;; --dir) dir=$2;; --as-user) account=$2;; --port) port=$2;; --max-upload-size) max_upload=$2;; --max-chunk-size) max_chunk=$2;; --upload-ttl) upload_ttl=$2;; --max-open-uploads) max_open=$2;; esac
             shift 2 ;;
+        --allow-network) network_arg=--allow-network; shift ;;
         --gui) gui=true; gui_arg=--gui; shift ;;
         --create-user) create=true; shift ;;
         --install-tailscale) install_ts=true; shift ;;
-        --help) echo 'Usage: jail-arena [--mode auto|cloudflared|tailscale|funnel|local] [--dir PATH] [--port 2222] [--as-user USER] [--create-user] [--install-tailscale] [--gui] [--max-upload-size BYTES] [--max-chunk-size BYTES] [--upload-ttl DURATION] [--max-open-uploads N] (default: auto, current folder/account)'; exit 0 ;;
+        --help) echo 'Usage: jail-arena [--mode auto|cloudflared|tailscale|funnel|local] [--dir PATH] [--port 2222] [--as-user USER] [--create-user] [--install-tailscale] [--gui] [--allow-network] [--max-upload-size BYTES] [--max-chunk-size BYTES] [--upload-ttl DURATION] [--max-open-uploads N] (default: auto, current folder/account)'; exit 0 ;;
         *) fail "Unknown option: $1" ;;
     esac
 done
@@ -55,10 +57,10 @@ if [ -n "$account" ]; then
     # supported by the bootstrap command in README (which saves the script).
     [ -f "$0" ] || fail '--as-user requires running connect.sh from a saved file.'
     if [ "$(id -u)" -eq 0 ]; then
-        sudo -H -u "$account" env PATH="/usr/local/bin:/usr/bin:/bin" sh -s -- --mode "$mode" --dir "$dir" --port "$port" --max-upload-size "$max_upload" --max-chunk-size "$max_chunk" --upload-ttl "$upload_ttl" --max-open-uploads "$max_open" $gui_arg < "$0"
+        sudo -H -u "$account" env PATH="/usr/local/bin:/usr/bin:/bin" sh -s -- --mode "$mode" --dir "$dir" --port "$port" --max-upload-size "$max_upload" --max-chunk-size "$max_chunk" --upload-ttl "$upload_ttl" --max-open-uploads "$max_open" $gui_arg $network_arg < "$0"
     else
         sudo -v </dev/tty
-        sudo -n -H -u "$account" env PATH="/usr/local/bin:/usr/bin:/bin" sh -s -- --mode "$mode" --dir "$dir" --port "$port" --max-upload-size "$max_upload" --max-chunk-size "$max_chunk" --upload-ttl "$upload_ttl" --max-open-uploads "$max_open" $gui_arg < "$0"
+        sudo -n -H -u "$account" env PATH="/usr/local/bin:/usr/bin:/bin" sh -s -- --mode "$mode" --dir "$dir" --port "$port" --max-upload-size "$max_upload" --max-chunk-size "$max_chunk" --upload-ttl "$upload_ttl" --max-open-uploads "$max_open" $gui_arg $network_arg < "$0"
     fi
     exit "$?"
 fi
@@ -123,10 +125,10 @@ if [ "$mode" = auto ]; then
 fi
 
 if [ "$mode" = cloudflared ]; then
-    exec arena-jail --dir "$dir" --port "$port" --max-upload-size "$max_upload" --max-chunk-size "$max_chunk" --upload-ttl "$upload_ttl" --max-open-uploads "$max_open" --ssh-port 0 --tunnel cloudflared $gui_arg
+    exec arena-jail --dir "$dir" --port "$port" --max-upload-size "$max_upload" --max-chunk-size "$max_chunk" --upload-ttl "$upload_ttl" --max-open-uploads "$max_open" --ssh-port 0 --tunnel cloudflared $gui_arg $network_arg
 fi
 if [ "$mode" = local ]; then
-    exec arena-jail --dir "$dir" --port "$port" --max-upload-size "$max_upload" --max-chunk-size "$max_chunk" --upload-ttl "$upload_ttl" --max-open-uploads "$max_open" --ssh-port 0 --tunnel none $gui_arg
+    exec arena-jail --dir "$dir" --port "$port" --max-upload-size "$max_upload" --max-chunk-size "$max_chunk" --upload-ttl "$upload_ttl" --max-open-uploads "$max_open" --ssh-port 0 --tunnel none $gui_arg $network_arg
 fi
 command -v tailscale >/dev/null || fail 'Tailscale missing. Run this script with --install-tailscale first.'
 command -v python3 >/dev/null || fail 'python3 is required to inspect Tailscale status safely.'
@@ -179,7 +181,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 # --public-url changes only the displayed prompt, not bind address or auth.
-arena-jail --dir "$dir" --port "$port" --max-upload-size "$max_upload" --max-chunk-size "$max_chunk" --upload-ttl "$upload_ttl" --max-open-uploads "$max_open" --ssh-port 0 --tunnel none --public-url "https://$dns" $gui_arg </dev/null &
+arena-jail --dir "$dir" --port "$port" --max-upload-size "$max_upload" --max-chunk-size "$max_chunk" --upload-ttl "$upload_ttl" --max-open-uploads "$max_open" --ssh-port 0 --tunnel none --public-url "https://$dns" $gui_arg $network_arg </dev/null &
 jail_pid=$!
 n=0
 while :; do
